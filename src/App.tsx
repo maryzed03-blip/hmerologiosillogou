@@ -2807,7 +2807,7 @@ function ManageApp({ role, embedded = false, memberName = "" }: { role: ManageRo
       {viewBooking && (
         <BookingDetails
           booking={viewBooking}
-          canManage={viewBooking.status === "booked" && (role === "admin" || bookingOwnedByMember(viewBooking, memberName))}
+          canManage={!STATIC_BOOKINGS.some(item => item.id === viewBooking.id) && (role === "admin" || bookingOwnedByMember(viewBooking, memberName))}
           canShareUrl={
             role === "admin" ||
             Boolean(memberName && [
@@ -2827,7 +2827,7 @@ function ManageApp({ role, embedded = false, memberName = "" }: { role: ManageRo
             setViewBooking(approvedBooking);
           }}
           onEdit={() => {
-            if (viewBooking.status === "completed") return;
+            if (STATIC_BOOKINGS.some(item => item.id === viewBooking.id)) return;
             const booking = viewBooking;
             setViewBooking(null);
             setEditBooking(booking);
@@ -2858,9 +2858,11 @@ function ManageApp({ role, embedded = false, memberName = "" }: { role: ManageRo
           connectionError={connectionError}
           onEmailStatus={reportEmailStatus}
           onClose={() => setEditBooking(null)}
-          onSaved={(booking) => {
+          onSaved={(booking, removedDates = [], changedMeetings = []) => {
             setSavedNotice(Date.now());
-            setBookings((previous) => mergeBookings([...previous.filter((item) => item.id !== booking.id), booking]));
+            const replaced = new Set([booking.id, ...removedDates, ...changedMeetings.map(item => item.id)]);
+            setBookings((previous) => mergeBookings([...previous.filter(item => !replaced.has(item.id)), ...changedMeetings, booking]));
+            setActiveMonth(booking.booking_date.slice(0, 7));
             setEditBooking(null);
           }}
         />
@@ -3668,7 +3670,6 @@ function PublicBookingDetails({
           )}
         </div>
 
-        {seriesMeetings.length > 0 && <SeriesSchedule meetings={seriesMeetings} />}
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(300px,0.78fr)_minmax(0,1.45fr)] xl:gap-6">
           <aside className="space-y-4">
             {booking.image_url ? (
@@ -3776,6 +3777,11 @@ function PublicBookingDetails({
                 ) : (
                   <p className="m-0 text-xs font-bold text-[#667875]">Η δράση έχει ολοκληρωθεί</p>
                 )}
+              </div>
+            )}
+            {seriesMeetings.length > 0 && (
+              <div className="sepsyg-public-series">
+                <SeriesSchedule meetings={seriesMeetings} />
               </div>
             )}
           </aside>
@@ -5830,7 +5836,7 @@ function BookingForm({
   ownerName?: string;
   onEmailStatus: (result: { ok: boolean; code: string }) => void;
   onClose: () => void;
-  onSaved: (booking: Booking) => void;
+  onSaved: (booking: Booking, removedDates?: string[], changedMeetings?: Booking[]) => void;
 }) {
   const source = existing || template;
   const [name, setName] = useState(source?.therapist_name ?? getPortalName());
@@ -5880,6 +5886,8 @@ function BookingForm({
   const [nextMeetingTime, setNextMeetingTime] = useState("");
   const [confirmedMeetings, setConfirmedMeetings] = useState<{ date: string; time: string }[]>([]);
 
+  const [meetingEdits, setMeetingEdits] = useState<Record<string, { date: string; time: string }>>({});
+  const [editingMeeting, setEditingMeeting] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState("basic");
@@ -5955,6 +5963,7 @@ function BookingForm({
     seriesSession,
     additionalDates,
     confirmedMeetings,
+    meetingEdits,
   };
   const bookingDraftFingerprint = JSON.stringify(bookingDraftPayload);
 
@@ -6007,6 +6016,9 @@ function BookingForm({
           typeof item.date === "string" && typeof item.time === "string"));
       }
 
+      if (draft.meetingEdits && typeof draft.meetingEdits === "object" && !Array.isArray(draft.meetingEdits)) {
+        setMeetingEdits(Object.fromEntries(Object.entries(draft.meetingEdits).filter(([key, item]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && item && typeof item.date === "string" && typeof item.time === "string")));
+      }
       setBookingDraftRestored(true);
     } else {
       setBookingDraftRestored(false);
@@ -6038,9 +6050,11 @@ function BookingForm({
     onClose();
   }
 
+  const targetDate = existing ? meetingEdits[existing.id]?.date ?? date : date;
+  const editableMeetings = existing ? allBookings.filter(item => item.id === existing.id || (existing.series_id && item.series_id === existing.series_id)) : [];
   const previewBooking: Booking = {
-    id: date,
-    booking_date: date,
+    id: targetDate,
+    booking_date: targetDate,
     series_id: seriesFrequency === "once" ? null : source?.series_id || "preview-series",
     series_frequency: seriesFrequency,
     series_total: seriesTotal,
@@ -6139,6 +6153,16 @@ function BookingForm({
       return;
     }
     const dates = [date, ...[...new Set([...extraDates, ...meetingsToSave.map(item => item.date)])].filter(item => item !== date).sort()];
+    const scheduleChanges = editableMeetings.filter(item => item.id !== existing?.id && meetingEdits[item.id] && (meetingEdits[item.id].date !== item.booking_date || meetingEdits[item.id].time.trim() !== (item.action_time || "")));
+    const moves = [...scheduleChanges.map(item => ({ item, ...meetingEdits[item.id] })), ...(existing && targetDate !== date ? [{item: existing, date: targetDate, time}] : [])];
+    const calendarDateValid = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value && value >= "2026-02-01" && value <= "2027-08-31";
+    if (moves.some(change => !calendarDateValid(change.date) || !change.time.trim() || STATIC_BOOKINGS.some(item => item.id === change.item.id) || (manageRole !== "admin" && !bookingOwnedByMember(change.item, ownerName || getPortalName())))) {
+      validationError("meetings", "Έλεγξε την ημερομηνία, την ώρα και τα δικαιώματα επεξεργασίας της συνάντησης."); return;
+    }
+    const destinations = [...moves.filter(change => change.date !== change.item.booking_date).map(change => change.date), ...dates.slice(1)];
+    if (new Set(destinations).size !== destinations.length || destinations.some(day => allBookings.some(item => item.booking_date === day))) {
+      validationError("meetings", "Η νέα ημερομηνία είναι ήδη δεσμευμένη. Επίλεξε άλλη ημερομηνία."); return;
+    }
     const meetingTimeByDate = new Map(meetingsToSave.map((item) => [item.date, item.time]));
     if (dates.length > 1 && seriesFrequency === "once") {
       validationError("meetings", "Επίλεξε συχνότητα επανάληψης για τις επιπλέον ημερομηνίες.");
@@ -6234,27 +6258,49 @@ function BookingForm({
       };
 
       if (existing) {
-        await runTransaction(db, async (transaction) => {
-          const refs = dates.filter((itemDate) => itemDate !== date).map((itemDate) => doc(db, "bookings", itemDate));
-          const snapshots = await Promise.all([transaction.get(bookingRef), ...refs.map((ref) => transaction.get(ref))]);
-          if (!snapshots[0].exists()) throw new Error("Η αρχική συνάντηση δεν υπάρχει πλέον.");
-          if (snapshots.slice(1).some((snapshot) => snapshot.exists())) throw Object.assign(new Error("DATE_ALREADY_BOOKED"), { code: "date-already-booked" });
-          transaction.update(bookingRef, {
-            ...values, owner_uid: existing.owner_uid,
-            owner_name: existing.owner_name || existing.therapist_name,
-            updated_at: serverTimestamp(),
+        const changedMeetings = await runTransaction(db, async (transaction) => {
+          const refs = dates.slice(1).map(day => doc(db, "bookings", day));
+          const otherRefs = scheduleChanges.map(item => doc(db, "bookings", item.id));
+          const moveTargets = moves.filter(change => change.date !== change.item.booking_date).map(change => doc(db, "bookings", change.date));
+          const [original, extraSnapshots, otherSnapshots, targetSnapshots] = await Promise.all([
+            transaction.get(bookingRef), Promise.all(refs.map(ref => transaction.get(ref))),
+            Promise.all(otherRefs.map(ref => transaction.get(ref))), Promise.all(moveTargets.map(ref => transaction.get(ref)))
+          ]);
+          if (!original.exists() || otherSnapshots.some(snapshot => !snapshot.exists())) throw Object.assign(new Error("EVENT_NOT_FOUND"), {code: "event-not-found"});
+          if ([...extraSnapshots, ...targetSnapshots].some(snapshot => snapshot.exists())) throw Object.assign(new Error("DATE_ALREADY_BOOKED"), {code: "date-already-booked"});
+          const originalData = original.data();
+          if (targetDate !== date && (originalData.series_id !== (existing.series_id ?? null) && (originalData.series_id || existing.series_id) || (originalData.action_time ?? null) !== (existing.action_time ?? null))) throw Object.assign(new Error("EVENT_CHANGED"), {code: "event-changed"});
+          const currentValues = {...values, booking_date: targetDate, owner_uid: originalData.owner_uid, owner_name: existing.owner_name || existing.therapist_name, updated_at: serverTimestamp()};
+          if (targetDate !== date) {
+            transaction.set(doc(db, "bookings", targetDate), {...originalData, ...currentValues, owner_uid: user.uid});
+            transaction.delete(bookingRef);
+          } else transaction.update(bookingRef, currentValues);
+          const changed: Booking[] = [];
+          scheduleChanges.forEach((item, index) => {
+            const snapshot = otherSnapshots[index];
+            const live = bookingFromSnapshot(snapshot as QueryDocumentSnapshot<DocumentData>);
+            if (live.series_id !== existing.series_id || live.booking_date !== item.booking_date || live.action_time !== item.action_time || (manageRole !== "admin" && !bookingOwnedByMember(live, ownerName || getPortalName()))) throw Object.assign(new Error("EVENT_CHANGED"), {code: "event-changed"});
+            const edit = meetingEdits[item.id];
+            const patch = {booking_date: edit.date, action_time: edit.time.trim(), updated_at: serverTimestamp()};
+            if (edit.date !== item.booking_date) {
+              transaction.set(doc(db, "bookings", edit.date), {...snapshot.data(), ...patch, owner_uid: user.uid});
+              transaction.delete(otherRefs[index]);
+            } else transaction.update(otherRefs[index], patch);
+            changed.push({...live, id: edit.date, booking_date: edit.date, action_time: edit.time.trim(), owner_uid: edit.date !== item.booking_date ? user.uid : live.owner_uid});
           });
-          refs.forEach((ref) => transaction.set(ref, {
-            ...values, status: "booked", booking_date: ref.id, series_session: lastSeriesSession + 1 + refs.indexOf(ref),
+          refs.forEach((ref, index) => transaction.set(ref, {
+            ...values, status: "booked", booking_date: ref.id, series_session: lastSeriesSession + 1 + index,
             action_time: meetingTimeByDate.get(ref.id) || values.action_time,
             owner_uid: user.uid, owner_name: existing.owner_name || existing.therapist_name,
             created_at: serverTimestamp(), updated_at: serverTimestamp(),
           }));
+          return changed;
         });
-        const savedBooking = { ...existing, ...values };
+        const savedBooking = { ...existing, ...values, id: targetDate, booking_date: targetDate, owner_uid: targetDate !== date ? user.uid : existing.owner_uid };
         clearLocalDraft(bookingDraftKey);
-        onSaved(savedBooking);
+        onSaved(savedBooking, moves.filter(change => change.date !== change.item.booking_date).map(change => change.item.booking_date), changedMeetings);
         void notifyAdmin("update", savedBooking).then(onEmailStatus);
+        changedMeetings.forEach(item => { void notifyAdmin("update", item); });
       } else {
         await runTransaction(db, async (transaction) => {
           const refs = dates.map((itemDate) => doc(db, "bookings", itemDate));
@@ -6290,6 +6336,8 @@ function BookingForm({
 
       if (code === "date-already-booked") {
         setError("Η ημερομηνία δεσμεύτηκε μόλις από άλλο μέλος. Επιλέξτε άλλη ημερομηνία.");
+      } else if (code === "event-not-found" || code === "event-changed") {
+        validationError("meetings", "Μια συνάντηση άλλαξε ή διαγράφηκε. Άνοιξε ξανά τη δράση για να δεις τα τρέχοντα στοιχεία.");
       } else {
         setError(firebaseMessage(caughtError, "Παρουσιάστηκε σφάλμα κατά την αποθήκευση. Δοκιμάστε ξανά."));
       }
@@ -6300,7 +6348,7 @@ function BookingForm({
   }
 
   const storedSeriesMeetings = source?.series_id ? allBookings.filter(item => item.series_id === source.series_id) : [];
-  const previewMeetings = seriesFrequency === "once" ? [] : [...storedSeriesMeetings.filter(item => item.booking_date !== date), previewBooking, ...[...confirmedMeetings, ...(nextMeetingDate && nextMeetingTime && nextMeetingDate !== date && !confirmedMeetings.some(item => item.date === nextMeetingDate) ? [{date:nextMeetingDate,time:nextMeetingTime}] : [])].map((meeting,index) => ({...previewBooking, id: meeting.date, booking_date: meeting.date, action_time: meeting.time, series_session: seriesSession + index + 1}))];
+  const previewMeetings = seriesFrequency === "once" ? [] : [...storedSeriesMeetings.filter(item => item.booking_date !== date).map(item => meetingEdits[item.id] ? {...item, booking_date: meetingEdits[item.id].date, action_time: meetingEdits[item.id].time} : item), previewBooking, ...[...confirmedMeetings, ...(nextMeetingDate && nextMeetingTime && nextMeetingDate !== date && !confirmedMeetings.some(item => item.date === nextMeetingDate) ? [{date:nextMeetingDate,time:nextMeetingTime}] : [])].map((meeting,index) => ({...previewBooking, id: meeting.date, booking_date: meeting.date, action_time: meeting.time, series_session: seriesSession + index + 1}))];
   const editorSections = [["basic","Βασικά στοιχεία"],["meetings","Συναντήσεις"],["therapists","Θεραπευτές"],["description","Περιγραφή"],["forms","Φόρμες & κόστος"],["images","Εικόνες"],["publish","Δημοσίευση"]];
   return (
     <Modal workspace>
@@ -6422,7 +6470,27 @@ function BookingForm({
 
         </section>
         <section id="booking-section-meetings" hidden={activeSection !== "meetings"} className="sepsyg-editor-section"><h4 className="sepsyg-editor-section-title">Συναντήσεις</h4>
-{previewMeetings.length > 0 && <SeriesSchedule meetings={previewMeetings} />}
+{existing && editableMeetings.length > 0 ? <div className="sepsyg-meeting-edit-list">
+          <p className="text-xs text-slate-600">Άλλαξε την ημερομηνία ή την ώρα οποιασδήποτε συνάντησης. Οι αλλαγές καταχωρίζονται μαζί με την τελική Αποθήκευση.</p>
+          {[true, false].map(completed => <div key={String(completed)}><h4>{completed ? "Πραγματοποιημένες" : "Επόμενες συναντήσεις"}</h4>
+            {editableMeetings.filter(item => isBookingCompleted(item) === completed).sort((a,b) => a.booking_date.localeCompare(b.booking_date)).map(item => {
+              const current = item.id === existing.id;
+              const edit = meetingEdits[item.id];
+              const day = edit?.date ?? item.booking_date;
+              const hour = current ? (laterTime ? "" : time) : edit?.time ?? item.action_time ?? "";
+              const allowed = !STATIC_BOOKINGS.some(staticItem => staticItem.id === item.id) && (manageRole === "admin" || bookingOwnedByMember(item, ownerName || getPortalName()));
+              return <div className="sepsyg-meeting-edit-row" key={item.id}>
+                <div className="sepsyg-meeting-edit-summary"><div><strong>{formatDateGreek(day)}</strong><small>{hour || "Χωρίς ώρα"}{current ? " · Τρέχουσα συνάντηση" : ""}</small></div>{allowed && <button type="button" disabled={saving} onClick={() => setEditingMeeting(editingMeeting === item.id ? null : item.id)}>{editingMeeting === item.id ? "Κλείσιμο" : "Επεξεργασία"}</button>}</div>
+                {editingMeeting === item.id && allowed && <div className="sepsyg-meeting-edit-fields">
+                  <label>Ημερομηνία<input type="date" min="2026-02-01" max="2027-08-31" value={day} disabled={saving} onChange={e => setMeetingEdits(prev => ({...prev, [item.id]: {date:e.target.value, time:hour}}))}/></label>
+                  <label>Ώρα<input type="text" placeholder="15:00 – 17:00" value={hour} disabled={saving} onChange={e => { if (current) {setTime(e.target.value); setLaterTime(false);} else setMeetingEdits(prev => ({...prev,[item.id]:{date:day,time:e.target.value}})); }}/></label>
+                  <button type="button" disabled={saving} onClick={() => { setMeetingEdits(prev => {const next = {...prev}; delete next[item.id]; return next;}); if(current){setTime(item.action_time || "");setLaterTime(!item.action_time);} }}>Επαναφορά</button>
+                </div>}
+              </div>;
+            })}
+            {!editableMeetings.some(item => isBookingCompleted(item) === completed) && <p className="text-xs text-slate-500">Δεν υπάρχουν συναντήσεις.</p>}
+          </div>)}
+        </div> : previewMeetings.length > 0 && <SeriesSchedule meetings={previewMeetings} />}
         <div className="rounded-xl border border-teal-200 bg-teal-50 p-4 space-y-3">
           <h4 className="font-semibold text-teal-950">Επανάληψη / σειρά συναντήσεων</h4>
           <label className="block text-sm">Συχνότητα
@@ -6842,7 +6910,7 @@ function BookingForm({
         <div id="booking-preview-panel"><PublicBookingDetails
           booking={previewBooking}
           therapistDirectory={formTherapists}
-          seriesMeetings={previewMeetings.filter(item => item.booking_date === date || item.is_public || confirmedMeetings.some(meeting => meeting.date === item.booking_date) || (nextMeetingDate === item.booking_date && Boolean(nextMeetingTime)))}
+          seriesMeetings={previewMeetings.filter(item => item.booking_date === targetDate || item.is_public || confirmedMeetings.some(meeting => meeting.date === item.booking_date) || (nextMeetingDate === item.booking_date && Boolean(nextMeetingTime)))}
           inlineMode
           previewMode
           onClose={() => goToSection("basic")}
@@ -7289,7 +7357,7 @@ function BookingDetails({
 
       {isCompleted && (
         <p className="mt-5 rounded-lg bg-violet-50 px-3 py-2 text-xs leading-5 text-violet-900">
-          Αυτή η δράση έχει ήδη πραγματοποιηθεί και εμφανίζεται μόνο ως ιστορική καταγραφή.
+          Αυτή η δράση έχει ήδη πραγματοποιηθεί.
         </p>
       )}
 
@@ -7350,6 +7418,9 @@ function BookingDetails({
             >
               {deleting ? "Ακύρωση…" : "Ακύρωση δέσμευσης"}
             </button>
+          </>
+        )}
+        {canManage && (
             <button
               type="button"
               onClick={onEdit}
@@ -7358,7 +7429,6 @@ function BookingDetails({
             >
               Επεξεργασία
             </button>
-          </>
         )}
 
         <button
