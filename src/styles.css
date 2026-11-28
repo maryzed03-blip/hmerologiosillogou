@@ -3806,3 +3806,39 @@ html.sepsyg-embedded-frame .sepsyg-member-portal .sepsyg-booking-workspace {left
 .sepsyg-member-portal .sepsyg-manage-embedded .sepsyg-editor-chips button {border-radius:999px!important;}
 .sepsyg-member-portal .sepsyg-manage-embedded .sepsyg-editor-head button {border-radius:50%!important;}
 html.sepsyg-embedded-frame .sepsyg-booking-workspace>[role="dialog"] {max-height:100%!important;}
+
+
+/* Calendar editor V4 — one panel at a time, pinned actions. */
+.sepsyg-booking-workspace > [role="dialog"]:has(> .sepsyg-tabbed-editor) {
+  padding:0!important; overflow:hidden!important; display:flex; flex-direction:column;
+  height:100%!important; max-height:100%!important; min-height:0; min-width:0;
+}
+.sepsyg-tabbed-editor {display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;width:100%;background:#f4f6f7;}
+.sepsyg-tabbed-editor .sepsyg-editor-sticky {position:relative;top:auto;flex:none;background:#fff;padding:0 24px 14px;box-shadow:none;border-bottom:1px solid #dce5e5;}
+.sepsyg-tabbed-editor .sepsyg-editor-head {padding:18px 0 14px;}
+.sepsyg-tabbed-editor .sepsyg-editor-chips {gap:6px;display:flex;flex-wrap:wrap;}
+.sepsyg-tabbed-editor .sepsyg-editor-chips button,
+.sepsyg-member-portal .sepsyg-manage-embedded .sepsyg-tabbed-editor .sepsyg-editor-chips button {border-radius:3px!important;background:#fff;color:#385351;border:1px solid #cddbd9;font-size:13px;padding:10px 14px;line-height:1.3;font-weight:600;}
+.sepsyg-tabbed-editor .sepsyg-editor-chips button[aria-pressed="true"],
+.sepsyg-member-portal .sepsyg-manage-embedded .sepsyg-tabbed-editor .sepsyg-editor-chips button[aria-pressed="true"] {background:#174b49!important;color:white!important;border-color:#174b49!important;}
+.sepsyg-tabbed-editor .sepsyg-editor-form {flex:1;display:flex;flex-direction:column;gap:0;width:100%;max-width:none;margin:0;min-height:0;min-width:0;}
+.sepsyg-tabbed-editor .sepsyg-editor-scroll {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:24px;}
+.sepsyg-tabbed-editor .sepsyg-editor-section {display:grid;grid-template-columns:minmax(0,1fr);gap:22px;padding:28px;max-width:880px;margin:0 auto;border:1px solid #dce5e5;border-radius:6px;background:white;}
+.sepsyg-tabbed-editor .sepsyg-editor-section[hidden] {display:none!important;}
+.sepsyg-tabbed-editor .sepsyg-editor-section > * {grid-column:1/-1;min-width:0;}
+.sepsyg-tabbed-editor .sepsyg-editor-section-title {font-size:19px;line-height:1.4;padding-bottom:14px;}
+.sepsyg-tabbed-editor .sepsyg-editor-category {padding:0;background:none;border:0;}
+.sepsyg-tabbed-editor .sepsyg-editor-section label {color:#334c4a;}
+.sepsyg-tabbed-editor .sepsyg-editor-section input:not([type="checkbox"]):not([type="radio"]), .sepsyg-tabbed-editor .sepsyg-editor-section select {min-height:42px;box-sizing:border-box;}
+.sepsyg-tabbed-editor #booking-section-description > div {padding:0 0 20px;border-bottom:1px solid #e5eceb;}
+.sepsyg-tabbed-editor #booking-section-description > div:last-child {border-bottom:0;padding-bottom:0;}
+.sepsyg-tabbed-editor #booking-section-description .sepsyg-rich-editor {width:100%;border-radius:5px;}
+.sepsyg-tabbed-editor #booking-section-description .sepsyg-rich-editor-area {min-height:145px;}
+.sepsyg-tabbed-editor #booking-section-description #long-description {min-height:220px;}
+.sepsyg-tabbed-editor .sepsyg-editor-footer {position:relative;bottom:auto;z-index:1;flex:none;border:0;border-top:1px solid #dce5e5;border-radius:0;padding:14px 24px;background:#fff;box-shadow:none;}
+.sepsyg-tabbed-editor .sepsyg-editor-footer button {min-height:42px;cursor:pointer;}
+.sepsyg-tabbed-editor .sepsyg-editor-footer button[type="submit"] {background:#087c70!important;color:#fff!important;min-width:145px;font-weight:700;}
+.sepsyg-tabbed-editor .sepsyg-editor-footer button:disabled {cursor:wait;opacity:.65;}
+.sepsyg-editor-error {flex:none;background:#fff1f0;color:#a12620;border-top:1px solid #efb5b1;padding:12px 24px;font-size:14px;max-height:25vh;overflow:auto;}
+.sepsyg-booking-saved-notice {position:fixed;top:16px;right:20px;z-index:240;padding:14px 22px;background:#e7f6ed;border:1px solid #a5d9b9;color:#175b36;border-radius:6px;font-weight:700;box-shadow:0 4px 18px #0001;}
+@media(max-width:640px){.sepsyg-tabbed-editor .sepsyg-editor-sticky {padding:0 12px 10px;}.sepsyg-tabbed-editor .sepsyg-editor-chips {flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;}.sepsyg-tabbed-editor .sepsyg-editor-chips button {flex:none;white-space:nowrap;}.sepsyg-tabbed-editor .sepsyg-editor-scroll {padding:12px;}.sepsyg-tabbed-editor .sepsyg-editor-section {padding:16px;gap:18px;}.sepsyg-tabbed-editor .sepsyg-editor-footer {padding:10px 12px;gap:6px;}.sepsyg-tabbed-editor .sepsyg-editor-footer button {font-size:12px;padding:8px 10px;min-width:0!important;}.sepsyg-editor-error {padding:10px 12px;}}
