@@ -2440,7 +2440,7 @@ function ManageAccess() {
   if (unlocked && role) {
     return (
       <>
-        <ManageApp role={role} />
+        <ManageApp role={role} memberName={getPortalName()} />
         <button
           type="button"
           onClick={() => {
@@ -2507,6 +2507,18 @@ function ManageApp({ role, embedded = false, memberName = "" }: { role: ManageRo
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [currentUid, setCurrentUid] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [creationMode, setCreationMode] = useState<"choose" | "new" | "repeat">("choose");
+  const [selectedSeries, setSelectedSeries] = useState<Booking | null>(null);
+  const activeSeries = useMemo(() => {
+    const groups = new Map<string, Booking>();
+    for (const item of bookings) {
+      if (!item.series_id || !item.series_frequency || item.series_frequency === "once") continue;
+      const previous = groups.get(item.series_id);
+      if (!previous || (item.series_session || 1) > (previous.series_session || 1) || ((item.series_session || 1) === (previous.series_session || 1) && item.booking_date > previous.booking_date)) groups.set(item.series_id, item);
+    }
+    return [...groups.values()].filter(item => (item.series_session || 1) < (item.series_total || 1) && (role === "admin" || bookingOwnedByMember(item, memberName))).sort((a,b) => (a.topic || "").localeCompare(b.topic || "", "el"));
+  }, [bookings, role, memberName]);
+  function startCreation(date: string) { setCreationMode("choose"); setSelectedSeries(null); setSelectedDate(date); }
   const [viewBooking, setViewBooking] = useState<Booking | null>(null);
   const [editBooking, setEditBooking] = useState<Booking | null>(null);
   const [emailNotice, setEmailNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -2700,7 +2712,7 @@ function ManageApp({ role, embedded = false, memberName = "" }: { role: ManageRo
                     <button
                       key={date}
                       type="button"
-                      onClick={() => booking ? setViewBooking(booking) : setSelectedDate(date)}
+                      onClick={() => booking ? setViewBooking(booking) : startCreation(date)}
                       className={`flex h-14 min-w-0 flex-col items-center justify-start rounded-md border p-1.5 text-center transition ${embedded ? "sm:h-20 sm:p-2" : "sm:h-28 sm:p-2.5"} sm:items-start sm:rounded-lg sm:text-left ${buttonClass}`}
                       style={booking ? { boxShadow: activityCategoryUnderline(booking) } : undefined}
                     >
@@ -2755,8 +2767,22 @@ function ManageApp({ role, embedded = false, memberName = "" }: { role: ManageRo
 
       </main>
 
-      {selectedDate && (
+      {selectedDate && creationMode === "choose" && (
+        <Modal workspace>
+          <div className="sepsyg-editor-head"><h3>Δημιουργία δράσης</h3><button type="button" aria-label="Κλείσιμο" onClick={() => setSelectedDate(null)}>×</button></div>
+          <p className="mb-4 text-sm text-slate-600">{formatDateGreek(selectedDate)}</p>
+          <button type="button" className="w-full rounded-xl bg-emerald-700 p-5 text-left font-semibold text-white" onClick={() => setCreationMode("new")}>+ Νέα δράση</button>
+          <h4 className="mt-5 mb-2 font-semibold text-teal-900">Υπάρχουσα / επαναλαμβανόμενη δράση</h4>
+          <p className="mb-3 text-xs text-slate-600">Επίλεξε ενεργή σειρά για να προσθέσεις την επόμενη συνάντηση.</p>
+          {loading ? <p className="text-sm">Φόρτωση δράσεων…</p> : connectionError ? <p className="text-sm text-red-700">Δεν ήταν δυνατή η φόρτωση των ενεργών δράσεων.</p> : activeSeries.length === 0 ? <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">Δεν υπάρχουν ενεργές επαναλαμβανόμενες δράσεις.</p> : activeSeries.map(item => <button key={item.series_id} type="button" className="mb-2 block w-full rounded-xl border border-teal-200 bg-teal-50 p-3 text-left hover:border-teal-600" onClick={() => { setSelectedSeries(item); setCreationMode("repeat"); }}><span className="block font-semibold">{item.topic || "Δράση χωρίς τίτλο"}</span><span className="block text-xs text-slate-600">{item.therapist_name} · Επόμενη συνάντηση {(item.series_session || 1) + 1}/{item.series_total}</span></button>)}
+          <button type="button" className="mt-4 rounded-lg border px-4 py-2 text-sm" onClick={() => setSelectedDate(null)}>Κλείσιμο</button>
+        </Modal>
+      )}
+      {selectedDate && creationMode !== "choose" && (
         <BookingForm
+          key={`${selectedDate}:${creationMode}:${selectedSeries?.id || "new"}`}
+          allBookings={bookings}
+          template={creationMode === "repeat" ? selectedSeries || undefined : undefined}
           date={selectedDate}
           manageRole={role}
           ownerName={memberName}
@@ -2816,6 +2842,7 @@ function ManageApp({ role, embedded = false, memberName = "" }: { role: ManageRo
 
       {editBooking && (
         <BookingForm
+          allBookings={bookings}
           date={editBooking.booking_date}
           existing={editBooking}
           manageRole={role}
@@ -3018,7 +3045,7 @@ function PublicEventsApp() {
     }
     return [...groups.values()].map((items) => {
       const sorted = [...items].sort((a,b) => a.booking_date.localeCompare(b.booking_date));
-      return sorted.find((item) => !isBookingCompleted(item)) || sorted[sorted.length - 1];
+      return sorted.find((item) => !isBookingCompleted(item)) || [...sorted].sort((a,b) => (b.series_session || 1) - (a.series_session || 1) || b.booking_date.localeCompare(a.booking_date))[0];
     });
   }, [publicBookings, today]);
   const isActiveSeries = (item: Booking) => !isBookingCompleted(item) ||
@@ -3100,6 +3127,7 @@ function PublicEventsApp() {
       <div className="sepsyg-public-page">
         <PublicBookingDetails
           booking={viewBooking}
+          seriesMeetings={viewBooking.series_id ? publicBookings.filter(item => item.series_id === viewBooking.series_id) : []}
           therapistDirectory={therapistDirectory}
           inlineMode
           onClose={() => {
@@ -3523,18 +3551,28 @@ function FriendOfAssociationSection() {
 }
 
 
+function SeriesSchedule({ meetings, title = "Συναντήσεις της δράσης" }: { meetings: Booking[]; title?: string }) {
+  const sorted = [...new Map(meetings.map(item => [item.booking_date, item])).values()].sort((a,b) => a.booking_date.localeCompare(b.booking_date));
+  return <section className="sepsyg-series-schedule"><h3>{title}</h3><div className="sepsyg-series-columns">{[true,false].map(completed => {
+    const items = sorted.filter(item => isBookingCompleted(item) === completed);
+    return <div key={String(completed)}><h4>{completed ? "Πραγματοποιημένες" : "Επόμενες συναντήσεις"} <span>{items.length}</span></h4>{items.length ? items.map(item => <div className="sepsyg-series-date" key={item.booking_date}><strong>{formatDateGreek(item.booking_date)}</strong><small>{item.action_time || "Η ώρα θα ανακοινωθεί"}</small></div>) : <p>Δεν υπάρχουν καταχωρισμένες συναντήσεις.</p>}</div>;
+  })}</div></section>;
+}
+
 function PublicBookingDetails({
   booking,
   therapistDirectory,
   onClose,
   previewMode = false,
   inlineMode = false,
+  seriesMeetings = [],
 }: {
   booking: Booking;
   therapistDirectory: TherapistDirectoryItem[];
   onClose: () => void;
   previewMode?: boolean;
   inlineMode?: boolean;
+  seriesMeetings?: Booking[];
 }) {
   const isCompleted = isBookingCompleted(booking);
   const mainTherapist = findTherapistByName(booking.therapist_name, therapistDirectory);
@@ -3582,7 +3620,7 @@ function PublicBookingDetails({
 
 
   useEffect(() => {
-    if (!inlineMode || typeof window === "undefined") return;
+    if (!inlineMode || previewMode || typeof window === "undefined") return;
 
     const requestParentScroll = () => {
       if (window.parent !== window) {
@@ -3600,7 +3638,7 @@ function PublicBookingDetails({
       window.clearTimeout(first);
       window.clearTimeout(second);
     };
-  }, [booking.booking_date, inlineMode]);
+  }, [booking.booking_date, inlineMode, previewMode]);
 
 
   const detailsContent = (
@@ -3621,6 +3659,7 @@ function PublicBookingDetails({
           )}
         </div>
 
+        {seriesMeetings.length > 0 && <SeriesSchedule meetings={seriesMeetings} />}
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(300px,0.78fr)_minmax(0,1.45fr)] xl:gap-6">
           <aside className="space-y-4">
             {booking.image_url ? (
@@ -5764,6 +5803,8 @@ function usePreviewFileUrl(file: File | null, fallback?: string | null) {
 function BookingForm({
   date,
   existing,
+  template,
+  allBookings,
   connectionError,
   manageRole,
   ownerName,
@@ -5773,6 +5814,8 @@ function BookingForm({
 }: {
   date: string;
   existing?: Booking;
+  template?: Booking;
+  allBookings: Booking[];
   connectionError?: string | null;
   manageRole: ManageRole;
   ownerName?: string;
@@ -5780,46 +5823,47 @@ function BookingForm({
   onClose: () => void;
   onSaved: (booking: Booking) => void;
 }) {
-  const [name, setName] = useState(existing?.therapist_name ?? getPortalName());
-  const [coordinatorRole, setCoordinatorRole] = useState(existing?.therapist_role ?? "");
-  const [additionalCoordinator, setAdditionalCoordinator] = useState(existing?.additional_coordinator_name ?? "");
-  const [additionalCoordinatorRole, setAdditionalCoordinatorRole] = useState(existing?.additional_coordinator_role ?? "");
-  const [hasAdditionalCoordinator, setHasAdditionalCoordinator] = useState(Boolean(existing?.additional_coordinator_name));
-  const [thirdCoordinator, setThirdCoordinator] = useState(existing?.third_coordinator_name ?? "");
-  const [thirdCoordinatorRole, setThirdCoordinatorRole] = useState(existing?.third_coordinator_role ?? "");
-  const [hasThirdCoordinator, setHasThirdCoordinator] = useState(Boolean(existing?.third_coordinator_name));
-  const [fourthCoordinator, setFourthCoordinator] = useState(existing?.fourth_coordinator_name ?? "");
-  const [fourthCoordinatorRole, setFourthCoordinatorRole] = useState(existing?.fourth_coordinator_role ?? "");
-  const [hasFourthCoordinator, setHasFourthCoordinator] = useState(Boolean(existing?.fourth_coordinator_name));
-  const [time, setTime] = useState(existing?.action_time ?? "");
-  const [topic, setTopic] = useState(existing?.topic ?? "");
-  const [description, setDescription] = useState(existing?.description ?? "");
-  const [eventType, setEventType] = useState(existing?.event_type ?? "Σεμινάριο");
-  const [mode, setMode] = useState(existing?.mode ?? "Διαδικτυακά");
-  const [location, setLocation] = useState(existing?.location ?? "");
-  const [imageUrl, setImageUrl] = useState(existing?.image_url ?? "");
+  const source = existing || template;
+  const [name, setName] = useState(source?.therapist_name ?? getPortalName());
+  const [coordinatorRole, setCoordinatorRole] = useState(source?.therapist_role ?? "");
+  const [additionalCoordinator, setAdditionalCoordinator] = useState(source?.additional_coordinator_name ?? "");
+  const [additionalCoordinatorRole, setAdditionalCoordinatorRole] = useState(source?.additional_coordinator_role ?? "");
+  const [hasAdditionalCoordinator, setHasAdditionalCoordinator] = useState(Boolean(source?.additional_coordinator_name));
+  const [thirdCoordinator, setThirdCoordinator] = useState(source?.third_coordinator_name ?? "");
+  const [thirdCoordinatorRole, setThirdCoordinatorRole] = useState(source?.third_coordinator_role ?? "");
+  const [hasThirdCoordinator, setHasThirdCoordinator] = useState(Boolean(source?.third_coordinator_name));
+  const [fourthCoordinator, setFourthCoordinator] = useState(source?.fourth_coordinator_name ?? "");
+  const [fourthCoordinatorRole, setFourthCoordinatorRole] = useState(source?.fourth_coordinator_role ?? "");
+  const [hasFourthCoordinator, setHasFourthCoordinator] = useState(Boolean(source?.fourth_coordinator_name));
+  const [time, setTime] = useState(template ? "" : source?.action_time ?? "");
+  const [topic, setTopic] = useState(source?.topic ?? "");
+  const [description, setDescription] = useState(source?.description ?? "");
+  const [eventType, setEventType] = useState(source?.event_type ?? "Σεμινάριο");
+  const [mode, setMode] = useState(source?.mode ?? "Διαδικτυακά");
+  const [location, setLocation] = useState(source?.location ?? "");
+  const [imageUrl, setImageUrl] = useState(source?.image_url ?? "");
   const [coverImageFile, setCoverImageFile] = useState<File | null>(null);
   const [detailImageFile, setDetailImageFile] = useState<File | null>(null);
-  const [longDescription, setLongDescription] = useState(existing?.long_description ?? "");
-  const [audience, setAudience] = useState(existing?.audience ?? "");
-  const [programDetails, setProgramDetails] = useState(existing?.program_details ?? "");
-  const [activityCategory, setActivityCategory] = useState<ActivityCategory>(existing?.activity_category ?? "association");
-  const [generalPrice, setGeneralPrice] = useState(existing?.general_price ?? "");
-  const [registrationFormMode, setRegistrationFormMode] = useState<"shared" | "custom">(existing?.registration_form_mode === "custom" ? "custom" : "shared");
-  const [registrationFormUrl, setRegistrationFormUrl] = useState(existing?.registration_form_url ?? "");
-  const [offersMemberDiscount, setOffersMemberDiscount] = useState(existing?.offers_member_discount ?? false);
-  const [memberPrice, setMemberPrice] = useState(existing?.member_price ?? "");
+  const [longDescription, setLongDescription] = useState(source?.long_description ?? "");
+  const [audience, setAudience] = useState(source?.audience ?? "");
+  const [programDetails, setProgramDetails] = useState(source?.program_details ?? "");
+  const [activityCategory, setActivityCategory] = useState<ActivityCategory>(source?.activity_category ?? "association");
+  const [generalPrice, setGeneralPrice] = useState(source?.general_price ?? "");
+  const [registrationFormMode, setRegistrationFormMode] = useState<"shared" | "custom">(source?.registration_form_mode === "custom" ? "custom" : "shared");
+  const [registrationFormUrl, setRegistrationFormUrl] = useState(source?.registration_form_url ?? "");
+  const [offersMemberDiscount, setOffersMemberDiscount] = useState(source?.offers_member_discount ?? false);
+  const [memberPrice, setMemberPrice] = useState(source?.member_price ?? "");
   const [coordinatorPhotoFile, setCoordinatorPhotoFile] = useState<File | null>(null);
   const [additionalCoordinatorPhotoFile, setAdditionalCoordinatorPhotoFile] = useState<File | null>(null);
   const [thirdCoordinatorPhotoFile, setThirdCoordinatorPhotoFile] = useState<File | null>(null);
   const [fourthCoordinatorPhotoFile, setFourthCoordinatorPhotoFile] = useState<File | null>(null);
-  const [laterTime, setLaterTime] = useState(existing ? existing.action_time === null : false);
-  const [laterTopic, setLaterTopic] = useState(existing ? existing.topic === null : false);
-  const [laterDescription, setLaterDescription] = useState(existing ? existing.description === null : false);
-  const [isPublic, setIsPublic] = useState(existing ? (existing.is_public || existing.requested_public) : false);
-  const [seriesFrequency, setSeriesFrequency] = useState<"once" | "monthly" | "twice_monthly" | "custom">(existing?.series_frequency || "once");
-  const [seriesTotal, setSeriesTotal] = useState(existing?.series_total || 12);
-  const [seriesSession, setSeriesSession] = useState(existing?.series_session || 1);
+  const [laterTime, setLaterTime] = useState(template ? false : source ? source.action_time === null : false);
+  const [laterTopic, setLaterTopic] = useState(source ? source.topic === null : false);
+  const [laterDescription, setLaterDescription] = useState(source ? source.description === null : false);
+  const [isPublic, setIsPublic] = useState(source ? (source.is_public || source.requested_public) : false);
+  const [seriesFrequency, setSeriesFrequency] = useState<"once" | "monthly" | "twice_monthly" | "custom">(source?.series_frequency || "once");
+  const [seriesTotal, setSeriesTotal] = useState(source?.series_total || 12);
+  const [seriesSession, setSeriesSession] = useState(template ? (template.series_session || 1) + 1 : source?.series_session || 1);
   const [additionalDates, setAdditionalDates] = useState("");
   // Each explicitly confirmed occurrence has its own start time.
   // No future occurrences are generated from the frequency label.
@@ -5837,18 +5881,18 @@ function BookingForm({
   }, []);
 
   const matchedFormTherapist = useMemo(() => findTherapistByName(name, formTherapists), [name, formTherapists]);
-  const coordinatorEmail = existing?.therapist_email || matchedFormTherapist?.email || null;
+  const coordinatorEmail = source?.therapist_email || matchedFormTherapist?.email || null;
 
-  const previewCoverUrl = usePreviewFileUrl(coverImageFile, imageUrl.trim() || existing?.image_url);
-  const previewDetailUrl = usePreviewFileUrl(detailImageFile, existing?.detail_image_url);
-  const previewCoordinatorPhoto = usePreviewFileUrl(coordinatorPhotoFile, existing?.coordinator_photo_url);
-  const previewAdditionalPhoto = usePreviewFileUrl(additionalCoordinatorPhotoFile, existing?.additional_coordinator_photo_url);
-  const previewThirdPhoto = usePreviewFileUrl(thirdCoordinatorPhotoFile, existing?.third_coordinator_photo_url);
-  const previewFourthPhoto = usePreviewFileUrl(fourthCoordinatorPhotoFile, existing?.fourth_coordinator_photo_url);
+  const previewCoverUrl = usePreviewFileUrl(coverImageFile, imageUrl.trim() || source?.image_url);
+  const previewDetailUrl = usePreviewFileUrl(detailImageFile, source?.detail_image_url);
+  const previewCoordinatorPhoto = usePreviewFileUrl(coordinatorPhotoFile, source?.coordinator_photo_url);
+  const previewAdditionalPhoto = usePreviewFileUrl(additionalCoordinatorPhotoFile, source?.additional_coordinator_photo_url);
+  const previewThirdPhoto = usePreviewFileUrl(thirdCoordinatorPhotoFile, source?.third_coordinator_photo_url);
+  const previewFourthPhoto = usePreviewFileUrl(fourthCoordinatorPhotoFile, source?.fourth_coordinator_photo_url);
 
   const bookingDraftKey = useMemo(
-    () => `sepsyg-draft-booking-v1:${date}:${existing?.id ? "edit" : "new"}`,
-    [date, existing?.id],
+    () => `sepsyg-draft-booking-v1:${date}:${existing?.id ? "edit" : template ? `series:${template.series_id}` : "new"}`,
+    [date, existing?.id, template?.series_id],
   );
   const bookingDraftReadyRef = useRef(false);
   const bookingBaselineRef = useRef("");
@@ -5977,6 +6021,10 @@ function BookingForm({
   const previewBooking: Booking = {
     id: date,
     booking_date: date,
+    series_id: seriesFrequency === "once" ? null : source?.series_id || "preview-series",
+    series_frequency: seriesFrequency,
+    series_total: seriesTotal,
+    series_session: seriesSession,
     therapist_name: name.trim(),
     therapist_role: coordinatorRole.trim() || null,
     therapist_email: coordinatorEmail,
@@ -6009,8 +6057,8 @@ function BookingForm({
     member_price: activityCategory === "association_free" || !offersMemberDiscount ? null : memberPrice.trim() || null,
     requested_public: isPublic,
     approval_status: "draft",
-    owner_uid: existing?.owner_uid || "preview",
-    owner_name: existing ? (existing.owner_name || existing.therapist_name) : (ownerName?.trim() || getPortalName() || name.trim() || null),
+    owner_uid: source?.owner_uid || "preview",
+    owner_name: existing ? (existing.owner_name || existing.therapist_name) : (template?.owner_name || template?.therapist_name || ownerName?.trim() || getPortalName() || name.trim() || null),
     status: existing?.status || "booked",
     is_public: true,
   };
@@ -6053,7 +6101,10 @@ function BookingForm({
       setError("Οι επιπλέον ημερομηνίες πρέπει να είναι έγκυρες, στη μορφή ΕΕΕΕ-ΜΜ-ΗΗ.");
       return;
     }
-    const invalidConfirmedMeeting = confirmedMeetings.some((meeting) =>
+    if (Boolean(nextMeetingDate) !== Boolean(nextMeetingTime)) { setError("Συμπλήρωσε και ημερομηνία και ώρα για την επιπλέον συνάντηση."); return; }
+    const meetingsToSave = nextMeetingDate && nextMeetingTime ? [...confirmedMeetings, {date: nextMeetingDate, time: nextMeetingTime}] : confirmedMeetings;
+    if (meetingsToSave.some(item => item.date === date) || new Set(meetingsToSave.map(item => item.date)).size !== meetingsToSave.length) { setError("Υπάρχει διπλή ημερομηνία συναντήσεων."); return; }
+    const invalidConfirmedMeeting = meetingsToSave.some((meeting) =>
       !/^\d{4}-\d{2}-\d{2}$/.test(meeting.date) ||
       Number.isNaN(new Date(meeting.date + "T12:00:00").getTime()) ||
       new Date(meeting.date + "T12:00:00").toISOString().slice(0, 10) !== meeting.date ||
@@ -6062,15 +6113,19 @@ function BookingForm({
       setError("Έλεγξε την ημερομηνία και την ώρα των επιβεβαιωμένων συναντήσεων.");
       return;
     }
-    const dates = [...new Set([date, ...extraDates, ...confirmedMeetings.map((item) => item.date)])].sort();
-    const meetingTimeByDate = new Map(confirmedMeetings.map((item) => [item.date, item.time]));
+    const dates = [date, ...[...new Set([...extraDates, ...meetingsToSave.map(item => item.date)])].filter(item => item !== date).sort()];
+    const meetingTimeByDate = new Map(meetingsToSave.map((item) => [item.date, item.time]));
     if (dates.length > 1 && seriesFrequency === "once") {
       setError("Επίλεξε συχνότητα επανάληψης για τις επιπλέον ημερομηνίες.");
       return;
     }
-    if (seriesFrequency !== "once" && (seriesTotal < 1 || seriesTotal > 100 || seriesSession < 1 || seriesSession + dates.length - 1 > seriesTotal)) {
+    const lastSeriesSession = Math.max(seriesSession, ...allBookings.filter(item => source?.series_id && item.series_id === source.series_id).map(item => item.series_session || 1));
+    if (seriesFrequency !== "once" && (seriesTotal < 1 || seriesTotal > 100 || seriesSession < 1 || lastSeriesSession + dates.length - 1 > seriesTotal)) {
       setError("Έλεγξε τον συνολικό αριθμό συναντήσεων και τον αριθμό της τρέχουσας συνάντησης.");
       return;
+    }
+    if (template && (seriesFrequency === "once" || seriesSession !== (template.series_session || 1) + 1 || !time.trim() || laterTime)) {
+      setError("Συμπλήρωσε την ώρα και διατήρησε τον αριθμό της επόμενης συνάντησης της σειράς."); return;
     }
     setSaving(true);
     setError(null);
@@ -6104,7 +6159,7 @@ function BookingForm({
 
       const values = {
         booking_date: date,
-        series_id: seriesFrequency === "once" ? null : (existing?.series_id || `series-${date}-${user.uid}`),
+        series_id: seriesFrequency === "once" ? null : (source?.series_id || `series-${date}-${user.uid}`),
         series_frequency: seriesFrequency,
         series_total: seriesFrequency === "once" ? 1 : seriesTotal,
         series_session: seriesFrequency === "once" ? 1 : seriesSession,
@@ -6118,15 +6173,15 @@ function BookingForm({
         fourth_coordinator_name: hasFourthCoordinator ? fourthCoordinator.trim() || null : null,
         fourth_coordinator_role: hasFourthCoordinator ? fourthCoordinatorRole.trim() || null : null,
         coordinator_photo_url:
-          uploadedCoordinatorPhoto || existing?.coordinator_photo_url || null,
+          uploadedCoordinatorPhoto || source?.coordinator_photo_url || null,
         additional_coordinator_photo_url: hasAdditionalCoordinator
-          ? uploadedAdditionalCoordinatorPhoto || existing?.additional_coordinator_photo_url || null
+          ? uploadedAdditionalCoordinatorPhoto || source?.additional_coordinator_photo_url || null
           : null,
         third_coordinator_photo_url: hasThirdCoordinator
-          ? uploadedThirdCoordinatorPhoto || existing?.third_coordinator_photo_url || null
+          ? uploadedThirdCoordinatorPhoto || source?.third_coordinator_photo_url || null
           : null,
         fourth_coordinator_photo_url: hasFourthCoordinator
-          ? uploadedFourthCoordinatorPhoto || existing?.fourth_coordinator_photo_url || null
+          ? uploadedFourthCoordinatorPhoto || source?.fourth_coordinator_photo_url || null
           : null,
         action_time: laterTime ? null : time.trim() || null,
         topic: laterTopic ? null : topic.trim() || null,
@@ -6134,8 +6189,8 @@ function BookingForm({
         event_type: eventType.trim() || null,
         mode: mode.trim() || null,
         location: location.trim() || null,
-        image_url: uploadedCover || imageUrl.trim() || existing?.image_url || null,
-        detail_image_url: uploadedDetail || existing?.detail_image_url || null,
+        image_url: uploadedCover || imageUrl.trim() || source?.image_url || null,
+        detail_image_url: uploadedDetail || source?.detail_image_url || null,
         long_description: sanitizeRichHtml(longDescription) || null,
         audience: sanitizeRichHtml(audience) || null,
         program_details: sanitizeRichHtml(programDetails) || null,
@@ -6149,12 +6204,12 @@ function BookingForm({
         approval_status: isPublic ? (manageRole === "admin" ? "approved" : "pending") : "draft",
         status: "booked" as BookingStatus,
         is_public: isPublic && manageRole === "admin",
-        owner_name: existing ? (existing.owner_name || existing.therapist_name) : (ownerName?.trim() || getPortalName() || name.trim()),
+        owner_name: existing ? (existing.owner_name || existing.therapist_name) : (template?.owner_name || template?.therapist_name || ownerName?.trim() || getPortalName() || name.trim()),
       };
 
       if (existing) {
         await runTransaction(db, async (transaction) => {
-          const refs = [...new Set(extraDates.filter((itemDate) => itemDate !== date))].map((itemDate) => doc(db, "bookings", itemDate));
+          const refs = dates.filter((itemDate) => itemDate !== date).map((itemDate) => doc(db, "bookings", itemDate));
           const snapshots = await Promise.all([transaction.get(bookingRef), ...refs.map((ref) => transaction.get(ref))]);
           if (!snapshots[0].exists()) throw new Error("Η αρχική συνάντηση δεν υπάρχει πλέον.");
           if (snapshots.slice(1).some((snapshot) => snapshot.exists())) throw Object.assign(new Error("DATE_ALREADY_BOOKED"), { code: "date-already-booked" });
@@ -6164,9 +6219,9 @@ function BookingForm({
             updated_at: serverTimestamp(),
           });
           refs.forEach((ref) => transaction.set(ref, {
-            ...values, booking_date: ref.id, series_session: Math.max(1, seriesSession + dates.indexOf(ref.id)),
+            ...values, booking_date: ref.id, series_session: lastSeriesSession + 1 + refs.indexOf(ref),
             action_time: meetingTimeByDate.get(ref.id) || values.action_time,
-            owner_uid: existing.owner_uid, owner_name: existing.owner_name || existing.therapist_name,
+            owner_uid: user.uid, owner_name: existing.owner_name || existing.therapist_name,
             created_at: serverTimestamp(), updated_at: serverTimestamp(),
           }));
         });
@@ -6188,7 +6243,7 @@ function BookingForm({
             series_session: seriesFrequency === "once" ? 1 : seriesSession + index,
             action_time: meetingTimeByDate.get(dates[index]) || values.action_time,
             owner_uid: user.uid,
-            owner_name: ownerName?.trim() || getPortalName() || name.trim(),
+            owner_name: template?.owner_name || template?.therapist_name || ownerName?.trim() || getPortalName() || name.trim(),
             created_at: serverTimestamp(),
             updated_at: serverTimestamp(),
           }));
@@ -6198,7 +6253,7 @@ function BookingForm({
           id: date,
           ...values,
           owner_uid: user.uid,
-          owner_name: ownerName?.trim() || getPortalName() || name.trim(),
+          owner_name: template?.owner_name || template?.therapist_name || ownerName?.trim() || getPortalName() || name.trim(),
         };
         clearLocalDraft(bookingDraftKey);
         onSaved(savedBooking);
@@ -6217,10 +6272,15 @@ function BookingForm({
     }
   }
 
+  const storedSeriesMeetings = source?.series_id ? allBookings.filter(item => item.series_id === source.series_id) : [];
+  const previewMeetings = seriesFrequency === "once" ? [] : [...storedSeriesMeetings.filter(item => item.booking_date !== date), previewBooking, ...[...confirmedMeetings, ...(nextMeetingDate && nextMeetingTime && nextMeetingDate !== date && !confirmedMeetings.some(item => item.date === nextMeetingDate) ? [{date:nextMeetingDate,time:nextMeetingTime}] : [])].map((meeting,index) => ({...previewBooking, id: meeting.date, booking_date: meeting.date, action_time: meeting.time, series_session: seriesSession + index + 1}))];
+  const editorSections = [["basic","Βασικά στοιχεία"],["meetings","Συναντήσεις"],["therapists","Θεραπευτές"],["description","Περιγραφή"],["forms","Φόρμες & κόστος"],["images","Εικόνες"],["publish","Δημοσίευση"]];
   return (
-    <Modal>
-      <h3 className="text-lg font-semibold">{existing ? "Επεξεργασία δέσμευσης" : "Νέα δέσμευση"}</h3>
-      <p className="mb-5 mt-1 text-sm capitalize text-slate-600">{formatDateGreek(date)}</p>
+    <Modal workspace>
+      <header className="sepsyg-editor-sticky">
+        <div className="sepsyg-editor-head"><div><h3>{existing ? "Επεξεργασία δράσης" : template ? "Επόμενη συνάντηση" : "Νέα δράση"}</h3><p>{formatDateGreek(date)}{template ? ` · ${template.topic || ""}` : ""}</p></div><button type="button" aria-label="Κλείσιμο επεξεργασίας" disabled={saving} onClick={closeBookingEditorSafely}>×</button></div>
+        <nav className="sepsyg-editor-chips" aria-label="Ενότητες επεξεργασίας">{editorSections.map(([id,label]) => <button key={id} type="button" onClick={() => { setShowPreview(false); window.requestAnimationFrame(() => document.getElementById(`booking-section-${id}`)?.scrollIntoView({block:"start",behavior:"smooth"})); }}>{label}</button>)}<button type="button" className="preview-chip" onClick={() => { setShowPreview(value => !value); window.requestAnimationFrame(() => document.querySelector(".sepsyg-booking-workspace > [role=dialog]")?.scrollTo({top:0})); }}>{showPreview ? "Επιστροφή στην επεξεργασία" : "Προεπισκόπηση ιστοσελίδας"}</button></nav>
+      </header>
 
       {bookingDraftRestored && (
         <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-semibold leading-5 text-emerald-900">
@@ -6234,11 +6294,107 @@ function BookingForm({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="sepsyg-editor-form" style={showPreview ? {display:"none"} : undefined}>
+        <section id="booking-section-basic" className="sepsyg-editor-section"><h4 className="sepsyg-editor-section-title">Βασικά στοιχεία δράσης</h4>
+        <OptionalField
+          id="time"
+          label="Ώρα δράσης"
+          value={time}
+          onChange={setTime}
+          later={laterTime}
+          onLaterChange={setLaterTime}
+          placeholder="π.χ. 19:30 – 21:30"
+        />
+
+        <OptionalField
+          id="topic"
+          label="Θέμα σεμιναρίου ή βιωματικού εργαστηρίου"
+          value={topic}
+          onChange={setTopic}
+          later={laterTopic}
+          onLaterChange={setLaterTopic}
+          placeholder="Γράψτε έναν σύντομο τίτλο"
+        />
+
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <label className="mb-1.5 block text-sm font-semibold text-slate-900" htmlFor="activity-category">
+            Κατηγορία δράσης
+          </label>
+          <select
+            id="activity-category"
+            value={activityCategory}
+            onChange={(event) => {
+              const next = event.target.value as ActivityCategory;
+              setActivityCategory(next);
+              if (next === "association_free") {
+                setOffersMemberDiscount(false);
+                setMemberPrice("");
+              }
+            }}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
+          >
+            <option value="association">Δράση Συλλόγου</option>
+            <option value="association_free">Δωρεάν Δράση Συλλόγου</option>
+            <option value="therapist_action">Δράση Θεραπευτή Συλλόγου</option>
+          </select>
+
+          <div className="mt-3 flex flex-wrap gap-3 text-[11px] font-semibold text-slate-600">
+            <span className="border-b-4 border-[#63A97E] pb-1">Πράσινο · Δωρεάν</span>
+            <span className="border-b-4 border-[#E39A55] pb-1">Πορτοκαλί · Δράση Συλλόγου</span>
+            <span className="border-b-4 border-[#79B9D3] pb-1">Γαλάζιο · Δράση Θεραπευτή Συλλόγου</span>
+          </div>
+
+          {activityCategory === "therapist_action" && (
+            <p className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs leading-5 text-sky-900">
+              Η επιλογή αυτή αφορά δράση θεραπευτή του Συλλόγου και χρησιμοποιείται μόνο όταν το περιεχόμενο της δράσης σχετίζεται με την εκπαίδευση Σ.Ε.ΨΥ.G.
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-sm font-medium" htmlFor="event-type">Τύπος δράσης</label>
+            <select id="event-type" value={eventType} onChange={(event) => setEventType(event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none">
+              <option>Σεμινάριο</option>
+              <option>Βιωματικό εργαστήριο</option>
+              <option>Ημερίδα</option>
+              <option>Ομαδική θεραπεία</option>
+              <option>Συνάντηση</option>
+              <option>Άλλη δράση</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium" htmlFor="event-mode">Μορφή</label>
+            <select id="event-mode" value={mode} onChange={(event) => setMode(event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none">
+              <option>Διαδικτυακά</option>
+              <option>Δια ζώσης</option>
+              <option>Διαδικτυακά & δια ζώσης</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-sm font-medium" htmlFor="event-location">
+            📍 Τοποθεσία / σημείο συμμετοχής <span className="font-normal text-slate-400">(προαιρετικό)</span>
+          </label>
+          <input
+            id="event-location"
+            type="text"
+            value={location}
+            onChange={(event) => setLocation(event.target.value)}
+            placeholder="π.χ. Ηράκλειο · Αθήνα · Διαδικτυακά · Zoom"
+            className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
+          />
+          <p className="mt-1.5 text-xs leading-5 text-slate-500">Ό,τι γράψεις εδώ θα εμφανίζεται πάνω στη δράση, σε ξεχωριστό πλαίσιο με 📍. Αν η δράση είναι online μπορείς απλώς να γράψεις «Διαδικτυακά».</p>
+        </div>
+
+        </section>
+        <section id="booking-section-meetings" className="sepsyg-editor-section"><h4 className="sepsyg-editor-section-title">Συναντήσεις</h4>
+{previewMeetings.length > 0 && <SeriesSchedule meetings={previewMeetings} />}
         <div className="rounded-xl border border-teal-200 bg-teal-50 p-4 space-y-3">
           <h4 className="font-semibold text-teal-950">Επανάληψη / σειρά συναντήσεων</h4>
           <label className="block text-sm">Συχνότητα
-            <select value={seriesFrequency} onChange={(event) => setSeriesFrequency(event.target.value as typeof seriesFrequency)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2">
+            <select disabled={Boolean(template)} value={seriesFrequency} onChange={(event) => setSeriesFrequency(event.target.value as typeof seriesFrequency)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2">
               <option value="once">Μία φορά</option><option value="monthly">Μία φορά τον μήνα</option>
               <option value="twice_monthly">Δύο φορές τον μήνα</option><option value="custom">Συγκεκριμένες ημερομηνίες</option>
             </select>
@@ -6246,7 +6402,7 @@ function BookingForm({
           {seriesFrequency !== "once" && <>
             <div className="grid grid-cols-2 gap-3">
               <label className="text-sm">Σύνολο συναντήσεων<input className="mt-1 w-full rounded-lg border p-2" type="number" min="1" max="100" value={seriesTotal} onChange={(e) => setSeriesTotal(Number(e.target.value))}/></label>
-              <label className="text-sm">Αριθμός τρέχουσας συνάντησης<input className="mt-1 w-full rounded-lg border p-2" type="number" min="1" max={seriesTotal} value={seriesSession} onChange={(e) => setSeriesSession(Number(e.target.value))}/></label>
+              <label className="text-sm">Αριθμός τρέχουσας συνάντησης<input className="mt-1 w-full rounded-lg border p-2" type="number" disabled={Boolean(template)} min="1" max={seriesTotal} value={seriesSession} onChange={(e) => setSeriesSession(Number(e.target.value))}/></label>
             </div>
             <div className="rounded-lg border border-teal-200 bg-white p-3 space-y-2">
               <p className="text-sm font-semibold text-teal-950">Προσθήκη επιβεβαιωμένης συνάντησης</p>
@@ -6284,6 +6440,8 @@ function BookingForm({
             <p className="text-xs text-slate-600">Η επόμενη συνάντηση θα προστεθεί μόνο όταν την ορίσεις εσύ. Οι ήδη αποθηκευμένες συναντήσεις δεν αλλάζουν αυτόματα.</p>
           </>}
         </div>
+        </section>
+        <section id="booking-section-therapists" className="sepsyg-editor-section"><h4 className="sepsyg-editor-section-title">Θεραπευτές & συντονιστές</h4>
         <div>
           <label className="mb-1.5 block text-sm font-medium" htmlFor="name">
             Βασικός συντονιστής / θεραπευτής <span className="text-red-600">*</span>
@@ -6473,26 +6631,8 @@ function BookingForm({
           )}
         </div>
 
-        <OptionalField
-          id="time"
-          label="Ώρα δράσης"
-          value={time}
-          onChange={setTime}
-          later={laterTime}
-          onLaterChange={setLaterTime}
-          placeholder="π.χ. 19:30 – 21:30"
-        />
-
-        <OptionalField
-          id="topic"
-          label="Θέμα σεμιναρίου ή βιωματικού εργαστηρίου"
-          value={topic}
-          onChange={setTopic}
-          later={laterTopic}
-          onLaterChange={setLaterTopic}
-          placeholder="Γράψτε έναν σύντομο τίτλο"
-        />
-
+        </section>
+        <section id="booking-section-description" className="sepsyg-editor-section"><h4 className="sepsyg-editor-section-title">Περιγραφή & πρόγραμμα</h4>
         <RichOptionalField
           id="description"
           label="Σύντομη περιγραφή"
@@ -6503,41 +6643,23 @@ function BookingForm({
           placeholder="Λίγες πληροφορίες για το περιεχόμενο της δράσης"
         />
 
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-          <label className="mb-1.5 block text-sm font-semibold text-slate-900" htmlFor="activity-category">
-            Κατηγορία δράσης
-          </label>
-          <select
-            id="activity-category"
-            value={activityCategory}
-            onChange={(event) => {
-              const next = event.target.value as ActivityCategory;
-              setActivityCategory(next);
-              if (next === "association_free") {
-                setOffersMemberDiscount(false);
-                setMemberPrice("");
-              }
-            }}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
-          >
-            <option value="association">Δράση Συλλόγου</option>
-            <option value="association_free">Δωρεάν Δράση Συλλόγου</option>
-            <option value="therapist_action">Δράση Θεραπευτή Συλλόγου</option>
-          </select>
-
-          <div className="mt-3 flex flex-wrap gap-3 text-[11px] font-semibold text-slate-600">
-            <span className="border-b-4 border-[#63A97E] pb-1">Πράσινο · Δωρεάν</span>
-            <span className="border-b-4 border-[#E39A55] pb-1">Πορτοκαλί · Δράση Συλλόγου</span>
-            <span className="border-b-4 border-[#79B9D3] pb-1">Γαλάζιο · Δράση Θεραπευτή Συλλόγου</span>
-          </div>
-
-          {activityCategory === "therapist_action" && (
-            <p className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs leading-5 text-sky-900">
-              Η επιλογή αυτή αφορά δράση θεραπευτή του Συλλόγου και χρησιμοποιείται μόνο όταν το περιεχόμενο της δράσης σχετίζεται με την εκπαίδευση Σ.Ε.ΨΥ.G.
-            </p>
-          )}
+        <div>
+          <label className="mb-1.5 block text-sm font-medium" htmlFor="long-description">Αναλυτική περιγραφή <span className="font-normal text-slate-400">(προαιρετικό)</span></label>
+          <RichTextEditor id="long-description" value={longDescription} onChange={setLongDescription} placeholder="Γράψε το πλήρες κείμενο της δράσης όπως θέλεις να εμφανίζεται στο «Δείτε περισσότερα»." />
         </div>
 
+        <div>
+          <label className="mb-1.5 block text-sm font-medium" htmlFor="audience">Σε ποιους απευθύνεται <span className="font-normal text-slate-400">(προαιρετικό)</span></label>
+          <RichTextEditor id="audience" value={audience} onChange={setAudience} placeholder="π.χ. επαγγελματίες ψυχικής υγείας, εκπαιδευόμενοι, ευρύ κοινό..." />
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-sm font-medium" htmlFor="program-details">Πρόγραμμα / θεματικές ενότητες <span className="font-normal text-slate-400">(προαιρετικό)</span></label>
+          <RichTextEditor id="program-details" value={programDetails} onChange={setProgramDetails} placeholder="Γράψε τις βασικές θεματικές, το πρόγραμμα ή τα σημεία που θα δουλευτούν." />
+        </div>
+
+        </section>
+        <section id="booking-section-forms" className="sepsyg-editor-section"><h4 className="sepsyg-editor-section-title">Φόρμες εγγραφής & κόστος</h4>
         <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4">
           <p className="mb-3 text-sm font-semibold text-teal-950">Φόρμα δήλωσης συμμετοχής</p>
           <div className="space-y-3">
@@ -6576,43 +6698,8 @@ function BookingForm({
           <p className="mt-1.5 text-xs leading-5 text-slate-500">Γράψε ακριβώς αυτό που θέλεις να εμφανίζεται δημόσια. Αν το αφήσεις κενό, δεν θα εμφανιστεί πλαίσιο κόστους (εκτός από κατηγορία «Δωρεάν Δράση», όπου εμφανίζεται αυτόματα «Δωρεάν»).</p>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="mb-1.5 block text-sm font-medium" htmlFor="event-type">Τύπος δράσης</label>
-            <select id="event-type" value={eventType} onChange={(event) => setEventType(event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none">
-              <option>Σεμινάριο</option>
-              <option>Βιωματικό εργαστήριο</option>
-              <option>Ημερίδα</option>
-              <option>Ομαδική θεραπεία</option>
-              <option>Συνάντηση</option>
-              <option>Άλλη δράση</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium" htmlFor="event-mode">Μορφή</label>
-            <select id="event-mode" value={mode} onChange={(event) => setMode(event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none">
-              <option>Διαδικτυακά</option>
-              <option>Δια ζώσης</option>
-              <option>Διαδικτυακά & δια ζώσης</option>
-            </select>
-          </div>
-        </div>
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium" htmlFor="event-location">
-            📍 Τοποθεσία / σημείο συμμετοχής <span className="font-normal text-slate-400">(προαιρετικό)</span>
-          </label>
-          <input
-            id="event-location"
-            type="text"
-            value={location}
-            onChange={(event) => setLocation(event.target.value)}
-            placeholder="π.χ. Ηράκλειο · Αθήνα · Διαδικτυακά · Zoom"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
-          />
-          <p className="mt-1.5 text-xs leading-5 text-slate-500">Ό,τι γράψεις εδώ θα εμφανίζεται πάνω στη δράση, σε ξεχωριστό πλαίσιο με 📍. Αν η δράση είναι online μπορείς απλώς να γράψεις «Διαδικτυακά».</p>
-        </div>
-
+        </section>
+        <section id="booking-section-images" className="sepsyg-editor-section"><h4 className="sepsyg-editor-section-title">Εικόνες δράσης</h4>
         <div className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-4">
           <label className="mb-1.5 block text-sm font-semibold text-emerald-950" htmlFor="cover-file">
             Κύρια φωτογραφία δράσης
@@ -6657,21 +6744,8 @@ function BookingForm({
           </p>
         </div>
 
-        <div>
-          <label className="mb-1.5 block text-sm font-medium" htmlFor="long-description">Αναλυτική περιγραφή <span className="font-normal text-slate-400">(προαιρετικό)</span></label>
-          <RichTextEditor id="long-description" value={longDescription} onChange={setLongDescription} placeholder="Γράψε το πλήρες κείμενο της δράσης όπως θέλεις να εμφανίζεται στο «Δείτε περισσότερα»." />
-        </div>
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium" htmlFor="audience">Σε ποιους απευθύνεται <span className="font-normal text-slate-400">(προαιρετικό)</span></label>
-          <RichTextEditor id="audience" value={audience} onChange={setAudience} placeholder="π.χ. επαγγελματίες ψυχικής υγείας, εκπαιδευόμενοι, ευρύ κοινό..." />
-        </div>
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium" htmlFor="program-details">Πρόγραμμα / θεματικές ενότητες <span className="font-normal text-slate-400">(προαιρετικό)</span></label>
-          <RichTextEditor id="program-details" value={programDetails} onChange={setProgramDetails} placeholder="Γράψε τις βασικές θεματικές, το πρόγραμμα ή τα σημεία που θα δουλευτούν." />
-        </div>
-
+        </section>
+        <section id="booking-section-publish" className="sepsyg-editor-section"><h4 className="sepsyg-editor-section-title">Δημοσίευση</h4>
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/45 p-4">
           <label className="flex cursor-pointer items-start gap-3">
             <input
@@ -6732,12 +6806,13 @@ function BookingForm({
           )}
         </div>
 
+        </section>
         {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
-        <div className="flex flex-wrap justify-end gap-2 pt-2">
+        <div className="sepsyg-editor-footer">
           <button
             type="button"
-            onClick={() => setShowPreview(true)}
+            onClick={() => { setShowPreview(true); window.requestAnimationFrame(() => document.querySelector(".sepsyg-booking-workspace > [role=dialog]")?.scrollTo({top:0})); }}
             disabled={saving}
             className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
           >
@@ -6764,7 +6839,9 @@ function BookingForm({
       {showPreview && (
         <PublicBookingDetails
           booking={previewBooking}
-          therapistDirectory={[]}
+          therapistDirectory={formTherapists}
+          seriesMeetings={previewMeetings.filter(item => item.booking_date === date || item.is_public || confirmedMeetings.some(meeting => meeting.date === item.booking_date) || (nextMeetingDate === item.booking_date && Boolean(nextMeetingTime)))}
+          inlineMode
           previewMode
           onClose={() => setShowPreview(false)}
         />
@@ -7303,12 +7380,12 @@ function useModalScrollLock() {
   }, []);
 }
 
-function Modal({ children, onClose, wide = false, landing = false }: { children: ReactNode; onClose?: () => void; wide?: boolean; landing?: boolean }) {
+function Modal({ children, onClose, wide = false, landing = false, workspace = false }: { children: ReactNode; onClose?: () => void; wide?: boolean; landing?: boolean; workspace?: boolean }) {
   useModalScrollLock();
   const sizeClass = landing ? "max-w-6xl sm:min-h-[86vh]" : wide ? "max-w-5xl" : "max-w-lg";
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-hidden bg-slate-950/50 p-2 sm:items-center sm:p-4"
+      className={`fixed inset-0 z-50 flex items-start justify-center overflow-hidden bg-slate-950/50 p-2 sm:items-center sm:p-4 ${workspace ? "sepsyg-booking-workspace" : "sepsyg-standard-modal"}`}
       role="presentation"
     >
       <div

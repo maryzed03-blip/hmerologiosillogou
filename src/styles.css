@@ -3771,3 +3771,38 @@ html.sepsyg-embedded-frame.sepsyg-modal-open body{
   font-weight: 900 !important;
 }
 
+
+/* Calendar editor: workspace-width dialog, independent scroll and sticky navigation. */
+.sepsyg-manage-page .sepsyg-standard-modal {z-index: 210;}
+.sepsyg-booking-workspace {z-index: 220; padding: 0 !important; align-items: stretch !important; background:#f3f7f7;}
+.sepsyg-member-portal .sepsyg-booking-workspace {left:var(--saas-sidebar,244px);}
+.sepsyg-booking-workspace > [role="dialog"] {width:100%;max-width:none;max-height:none;height:100%;margin:0!important;border-radius:0;padding:0 24px 24px!important;background:#f3f7f7;overscroll-behavior:contain;}
+.sepsyg-editor-sticky {position:sticky;top:0;z-index:20;background:#f3f7f7;padding:0 0 12px;box-shadow:0 5px 8px #174b490d;}
+.sepsyg-editor-head {display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 0 12px;color:#174b49;}
+.sepsyg-editor-head h3 {font-size:24px;font-weight:750;margin:0;}
+.sepsyg-editor-head p {font-size:13px;color:#526764;margin:5px 0 0;}
+.sepsyg-editor-head button {flex:none;width:42px;height:42px;border:1px solid #c9d9d7;border-radius:50%;background:white;font-size:28px;line-height:1;cursor:pointer;}
+.sepsyg-editor-chips {display:flex;flex-wrap:wrap;gap:8px;}
+.sepsyg-editor-chips button {border:1px solid #c6dcda;background:white;color:#174b49;border-radius:999px;padding:9px 14px;font-size:13px;font-weight:650;cursor:pointer;}
+.sepsyg-editor-chips button:hover,.sepsyg-editor-chips button:focus-visible {background:#e0f2ef;border-color:#008d8b;}
+.sepsyg-editor-chips .preview-chip {background:#174b49;color:white;}
+.sepsyg-editor-form {display:grid;gap:18px;max-width:1440px;margin:auto;}
+.sepsyg-editor-section {background:white;border:1px solid #dbe7e5;border-radius:14px;padding:22px;display:grid;gap:16px;scroll-margin-top:165px;min-width:0;}
+.sepsyg-editor-section-title {font-size:19px;font-weight:750;color:#174b49;border-bottom:1px solid #e2ecea;padding-bottom:12px;margin:0;}
+.sepsyg-editor-footer {position:sticky;bottom:0;z-index:15;display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;padding:14px;background:#fff;border:1px solid #dbe7e5;border-radius:12px;box-shadow:0 -5px 18px #174b4910;}
+.sepsyg-series-schedule {background:white;border:1px solid #dbe7e5;border-radius:16px;padding:16px;margin-bottom:12px;color:#174b49;}
+.sepsyg-series-schedule h3 {font-size:18px;font-weight:750;margin:0 0 12px;}
+.sepsyg-series-columns {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+.sepsyg-series-columns>div {background:#f1f7f6;border-radius:10px;padding:12px;min-width:0;}
+.sepsyg-series-columns>div:first-child {background:#f5f1f8;}
+.sepsyg-series-columns h4 {font-size:14px;font-weight:750;margin:0 0 8px;display:flex;justify-content:space-between;gap:8px;}
+.sepsyg-series-columns p,.sepsyg-series-date small {font-size:12px;color:#526764;}
+.sepsyg-series-date {display:grid;gap:4px;border-top:1px solid #dbe7e5;padding:10px 0;font-size:13px;}
+@media(min-width:1100px){.sepsyg-editor-section {grid-template-columns:repeat(2,minmax(0,1fr));}.sepsyg-editor-section-title,#booking-section-description>*,#booking-section-meetings>*,#booking-section-publish>* {grid-column:1/-1;}.sepsyg-editor-section #booking-section-basic {min-width:0;}}
+@media(max-width:900px){.sepsyg-member-portal .sepsyg-booking-workspace {left:0;}.sepsyg-booking-workspace>[role="dialog"]{padding:0 12px 12px!important;}.sepsyg-editor-section{padding:14px;scroll-margin-top:215px;}.sepsyg-editor-head h3{font-size:20px;}.sepsyg-editor-chips{gap:5px;}.sepsyg-editor-chips button{padding:7px 10px;font-size:12px;}}
+@media(max-width:540px){.sepsyg-series-columns{grid-template-columns:1fr;}.sepsyg-editor-section{scroll-margin-top:240px;}}
+html.sepsyg-embedded-frame .sepsyg-member-portal .sepsyg-booking-workspace {left:var(--saas-sidebar,244px)!important;}
+@media(max-width:900px){html.sepsyg-embedded-frame .sepsyg-member-portal .sepsyg-booking-workspace {left:0!important;}}
+.sepsyg-member-portal .sepsyg-manage-embedded .sepsyg-editor-chips button {border-radius:999px!important;}
+.sepsyg-member-portal .sepsyg-manage-embedded .sepsyg-editor-head button {border-radius:50%!important;}
+html.sepsyg-embedded-frame .sepsyg-booking-workspace>[role="dialog"] {max-height:100%!important;}
