@@ -36,6 +36,10 @@ function publicEvent(document) {
     id: document?.id || date,
     booking_date: date,
     topic: clean(data.topic, 300) || "Δράση Συλλόγου",
+    series_id: clean(data.series_id, 160),
+    series_frequency: clean(data.series_frequency, 40),
+    series_total: Number(data.series_total) || 1,
+    series_session: Number(data.series_session) || 1,
     description: plain(data.description, 1000),
     event_type: clean(data.event_type, 120),
     mode: clean(data.mode, 120),
@@ -73,12 +77,24 @@ export default async function handler(request, response) {
       .map(publicEvent)
       .filter((event) => /^\d{4}-\d{2}-\d{2}$/.test(event.booking_date));
 
-    const upcoming = publicEvents
-      .filter((event) => event.booking_date >= today)
+    // Collapse sessions to one card per series, using its next known date.
+    const grouped = new Map();
+    for (const event of publicEvents) {
+      const key = event.series_id || `single:${event.id}`;
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(event);
+    }
+    const uniqueEvents = [...grouped.values()].map((items) => {
+      const sorted = items.sort((a,b) => a.booking_date.localeCompare(b.booking_date));
+      return sorted.find((item) => item.booking_date >= today) || sorted[sorted.length - 1];
+    });
+    const active = (item) => item.booking_date >= today || (item.series_id && item.series_session < item.series_total);
+    const upcoming = uniqueEvents
+      .filter(active)
       .sort((a, b) => a.booking_date.localeCompare(b.booking_date));
 
-    const recentPast = publicEvents
-      .filter((event) => event.booking_date < today)
+    const recentPast = uniqueEvents
+      .filter((event) => !active(event))
       .sort((a, b) => b.booking_date.localeCompare(a.booking_date));
 
     const events = [...upcoming, ...recentPast].slice(0, limit);

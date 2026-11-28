@@ -451,7 +451,7 @@ rel="noopener noreferrer"
 </style>
 <script>
 (function() {
-  var config = {"section":"activities_static","root":"#sepsyg-activities-v1","mappings":[{"key":"text_01","selector":"span.sepsyg-activities-eyebrow","index":0,"mode":"text"},{"key":"text_02","selector":"#sepsyg-activities-title-v1","index":0,"mode":"text"},{"key":"text_03","selector":"p","index":0,"mode":"multiline"},{"key":"text_04","selector":"span.sepsyg-activity-type","index":0,"mode":"text"},{"key":"text_05","selector":"span.sepsyg-activity-mode","index":0,"mode":"text"},{"key":"text_06","selector":"h3.sepsyg-activity-title","index":0,"mode":"text"},{"key":"text_07","selector":"p.sepsyg-activity-subtitle","index":0,"mode":"text"},{"key":"text_08","selector":"span","index":3,"mode":"text"},{"key":"text_09","selector":"span","index":4,"mode":"text"},{"key":"text_10","selector":"a.sepsyg-activity-button","index":0,"mode":"text"},{"key":"text_11","selector":"span.sepsyg-activity-type","index":1,"mode":"text"},{"key":"text_12","selector":"span.sepsyg-activity-mode","index":1,"mode":"text"},{"key":"text_13","selector":"h3.sepsyg-activity-title","index":1,"mode":"text"},{"key":"text_14","selector":"p.sepsyg-activity-subtitle","index":1,"mode":"text"},{"key":"text_15","selector":"span","index":7,"mode":"text"},{"key":"text_16","selector":"a.sepsyg-activity-button","index":1,"mode":"text"},{"key":"text_17","selector":"span.sepsyg-activity-type","index":2,"mode":"text"},{"key":"text_18","selector":"span.sepsyg-activity-mode","index":2,"mode":"text"},{"key":"text_19","selector":"h3.sepsyg-activity-title","index":2,"mode":"text"},{"key":"text_20","selector":"p.sepsyg-activity-subtitle","index":2,"mode":"text"},{"key":"text_21","selector":"span","index":10,"mode":"text"},{"key":"text_22","selector":"a.sepsyg-activity-button","index":2,"mode":"text"},{"key":"text_23","selector":"a.sepsyg-activities-all-button","index":0,"mode":"text"},{"key":"image_01","selector":"img","index":0,"attr":"src"},{"key":"image_01_alt","selector":"img","index":0,"attr":"alt"},{"key":"image_02","selector":"img","index":1,"attr":"src"},{"key":"image_02_alt","selector":"img","index":1,"attr":"alt"},{"key":"image_03","selector":"img","index":2,"attr":"src"},{"key":"image_03_alt","selector":"img","index":2,"attr":"alt"},{"key":"link_01_url","selector":"a.sepsyg-activity-button","index":0,"attr":"href"},{"key":"link_02_url","selector":"a.sepsyg-activity-button","index":1,"attr":"href"},{"key":"link_03_url","selector":"a.sepsyg-activity-button","index":2,"attr":"href"},{"key":"link_04_url","selector":"a.sepsyg-activities-all-button","index":0,"attr":"href"}],"generalMappings":[]};
+  var config = {"section":"activities_static","root":"#sepsyg-activities-v1","mappings":[{"key":"text_01","selector":"span.sepsyg-activities-eyebrow","index":0,"mode":"text"},{"key":"text_02","selector":"#sepsyg-activities-title-v1","index":0,"mode":"text"},{"key":"text_03","selector":"p","index":0,"mode":"multiline"},{"key":"text_23","selector":"a.sepsyg-activities-all-button","index":0,"mode":"text"},{"key":"link_04_url","selector":"a.sepsyg-activities-all-button","index":0,"attr":"href"}],"generalMappings":[]};
   function run() { if (window.SEPSYGCMS && window.SEPSYGCMS.bind) window.SEPSYGCMS.bind(config); }
   if (window.SEPSYGCMS && window.SEPSYGCMS.bind) { run(); return; }
   var existing = document.querySelector('script[data-sepsyg-cms-loader="1"]');
@@ -462,5 +462,31 @@ rel="noopener noreferrer"
   script.setAttribute('data-sepsyg-cms-loader','1');
   script.onload = run;
   document.head.appendChild(script);
+})();
+</script>
+
+<script>
+/* Dynamic calendar cards. This replaces the previously hard-coded three cards. */
+(function () {
+  var root = document.getElementById('sepsyg-activities-v1');
+  if (!root) return;
+  var grid = root.querySelector('.sepsyg-activities-grid');
+  if (!grid) return;
+  grid.innerHTML = '<p class="sepsyg-activities-loading" role="status">Φόρτωση προσεχών δράσεων…</p>';
+  function safe(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function(ch) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]; }); }
+  function validLink(value) { try { var u = new URL(value); return /^https?:$/.test(u.protocol) ? u.href : '#'; } catch(e) {return '#';} }
+  function dateLabel(value) { try { return new Intl.DateTimeFormat('el-GR',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Athens'}).format(new Date(value+'T12:00:00Z')); } catch(e) {return value;} }
+  function render(events) {
+    if (!events.length) { grid.innerHTML = '<p role="status">Δεν υπάρχουν δημοσιευμένες δράσεις αυτή τη στιγμή.</p>'; return; }
+    grid.innerHTML = events.slice(0,3).map(function(ev) {
+      var image = ev.image_url && validLink(ev.image_url) !== '#' ? '<img src="'+safe(validLink(ev.image_url))+'" alt="'+safe(ev.topic)+'" loading="lazy">' : '<div style="height:210px;background:#e6efed"></div>';
+      var series = ev.series_id && ev.series_total > 1 ? '<p class="sepsyg-activity-subtitle">Σειρά '+safe(ev.series_total)+' συναντήσεων · '+safe(ev.series_frequency==='twice_monthly'?'2 φορές/μήνα':ev.series_frequency==='monthly'?'1 φορά/μήνα':'καθορισμένες ημερομηνίες')+'</p>' : '';
+      return '<article class="sepsyg-activity-card"><div class="sepsyg-activity-image">'+image+'<span class="sepsyg-activity-type">'+safe(ev.event_type||'Δράση')+'</span></div><div class="sepsyg-activity-content"><span class="sepsyg-activity-mode">'+safe(ev.mode||'')+'</span><h3 class="sepsyg-activity-title">'+safe(ev.topic)+'</h3>'+series+'<p class="sepsyg-activity-subtitle">'+safe(ev.description||'')+'</p><div class="sepsyg-activity-meta"><span>'+safe(dateLabel(ev.booking_date))+'</span><span>'+safe(ev.action_time||'')+'</span></div><a class="sepsyg-activity-button" target="_blank" rel="noopener noreferrer" href="'+safe(validLink(ev.detail_url))+'">Πληροφορίες</a></div></article>';
+    }).join('');
+  }
+  fetch('https://hmerologiosillogou.vercel.app/api/public-events?limit=3&_='+Date.now(),{cache:'no-store'})
+    .then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.json();})
+    .then(function(data){if(!data.ok || !Array.isArray(data.events))throw Error('Invalid API');render(data.events);})
+    .catch(function(){grid.innerHTML='<p role="alert">Δεν ήταν δυνατή η φόρτωση των δράσεων. <a href="https://hmerologiosillogou.vercel.app/events" target="_blank" rel="noopener">Δες το ημερολόγιο δράσεων</a>.</p>';});
 })();
 </script>

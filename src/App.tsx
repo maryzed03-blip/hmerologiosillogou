@@ -58,6 +58,10 @@ type Booking = {
   owner_name?: string | null;
   status: BookingStatus;
   is_public: boolean;
+  series_id?: string | null;
+  series_frequency?: "once" | "monthly" | "twice_monthly" | "custom";
+  series_total?: number;
+  series_session?: number;
 };
 
 type TherapistDirectoryItem = {
@@ -713,6 +717,10 @@ function bookingFromSnapshot(snapshot: QueryDocumentSnapshot<DocumentData>): Boo
     owner_name: typeof data.owner_name === "string" && data.owner_name.trim() ? data.owner_name.trim() : null,
     status: data.status === "completed" ? "completed" : "booked",
     is_public: data.is_public === true,
+    series_id: typeof data.series_id === "string" ? data.series_id : null,
+    series_frequency: data.series_frequency === "monthly" || data.series_frequency === "twice_monthly" || data.series_frequency === "custom" ? data.series_frequency : "once",
+    series_total: Number(data.series_total) || 1,
+    series_session: Number(data.series_session) || 1,
   };
 }
 
@@ -2998,22 +3006,40 @@ function PublicEventsApp() {
     return map;
   }, [publicBookings]);
 
+  // One public card per series, pointing to its next known session.
+  // An unfinished series remains visible even when its next date has not yet been set.
+  const publicSeriesCards = useMemo(() => {
+    const groups = new Map<string, Booking[]>();
+    for (const item of publicBookings) {
+      const key = item.series_id || `single:${item.id}`;
+      const group = groups.get(key) || [];
+      group.push(item);
+      groups.set(key, group);
+    }
+    return [...groups.values()].map((items) => {
+      const sorted = [...items].sort((a,b) => a.booking_date.localeCompare(b.booking_date));
+      return sorted.find((item) => !isBookingCompleted(item)) || sorted[sorted.length - 1];
+    });
+  }, [publicBookings, today]);
+  const isActiveSeries = (item: Booking) => !isBookingCompleted(item) ||
+    Boolean(item.series_id && (item.series_session || 1) < (item.series_total || 1));
+
   const upcomingBookings = useMemo(
-    () => publicBookings
-      .filter((booking) => !isBookingCompleted(booking))
-      .sort((a, b) => b.booking_date.localeCompare(a.booking_date)),
-    [publicBookings, today],
+    () => publicSeriesCards
+      .filter(isActiveSeries)
+      .sort((a, b) => a.booking_date.localeCompare(b.booking_date)),
+    [publicSeriesCards, today],
   );
 
   const allCards = useMemo(() => {
-    const upcoming = publicBookings
-      .filter((booking) => !isBookingCompleted(booking))
-      .sort((a, b) => b.booking_date.localeCompare(a.booking_date));
-    const past = publicBookings
-      .filter((booking) => isBookingCompleted(booking))
+    const upcoming = publicSeriesCards
+      .filter(isActiveSeries)
+      .sort((a, b) => a.booking_date.localeCompare(b.booking_date));
+    const past = publicSeriesCards
+      .filter((booking) => !isActiveSeries(booking))
       .sort((a, b) => b.booking_date.localeCompare(a.booking_date));
     return [...upcoming, ...past];
-  }, [publicBookings, today]);
+  }, [publicSeriesCards, today]);
 
   const month = MONTHS.find((item) => item.key === activeMonth) ?? MONTHS[0];
   const calendarCells = useMemo(() => {
@@ -5791,6 +5817,16 @@ function BookingForm({
   const [laterTopic, setLaterTopic] = useState(existing ? existing.topic === null : false);
   const [laterDescription, setLaterDescription] = useState(existing ? existing.description === null : false);
   const [isPublic, setIsPublic] = useState(existing ? (existing.is_public || existing.requested_public) : false);
+  const [seriesFrequency, setSeriesFrequency] = useState<"once" | "monthly" | "twice_monthly" | "custom">(existing?.series_frequency || "once");
+  const [seriesTotal, setSeriesTotal] = useState(existing?.series_total || 12);
+  const [seriesSession, setSeriesSession] = useState(existing?.series_session || 1);
+  const [additionalDates, setAdditionalDates] = useState("");
+  // Each explicitly confirmed occurrence has its own start time.
+  // No future occurrences are generated from the frequency label.
+  const [nextMeetingDate, setNextMeetingDate] = useState("");
+  const [nextMeetingTime, setNextMeetingTime] = useState("");
+  const [confirmedMeetings, setConfirmedMeetings] = useState<{ date: string; time: string }[]>([]);
+
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
@@ -5850,6 +5886,11 @@ function BookingForm({
     laterTopic,
     laterDescription,
     isPublic,
+    seriesFrequency,
+    seriesTotal,
+    seriesSession,
+    additionalDates,
+    confirmedMeetings,
   };
   const bookingDraftFingerprint = JSON.stringify(bookingDraftPayload);
 
@@ -5892,6 +5933,16 @@ function BookingForm({
       if (typeof draft.laterTopic === "boolean") setLaterTopic(draft.laterTopic);
       if (typeof draft.laterDescription === "boolean") setLaterDescription(draft.laterDescription);
       if (typeof draft.isPublic === "boolean") setIsPublic(draft.isPublic);
+      if (["once", "monthly", "twice_monthly", "custom"].includes(String(draft.seriesFrequency))) setSeriesFrequency(draft.seriesFrequency as typeof seriesFrequency);
+      if (typeof draft.seriesTotal === "number") setSeriesTotal(draft.seriesTotal);
+      if (typeof draft.seriesSession === "number") setSeriesSession(draft.seriesSession);
+      if (typeof draft.additionalDates === "string") setAdditionalDates(draft.additionalDates);
+      if (Array.isArray(draft.confirmedMeetings)) {
+        setConfirmedMeetings(draft.confirmedMeetings.filter((item): item is { date: string; time: string } =>
+          typeof item === "object" && item !== null &&
+          typeof item.date === "string" && typeof item.time === "string"));
+      }
+
       setBookingDraftRestored(true);
     } else {
       setBookingDraftRestored(false);
@@ -5997,6 +6048,30 @@ function BookingForm({
       return;
     }
 
+    const extraDates = additionalDates.split(/[\s,;]+/).map((value) => value.trim()).filter(Boolean);
+    if (extraDates.some((value) => !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(new Date(value + "T12:00:00").getTime()) || new Date(value + "T12:00:00").toISOString().slice(0,10) !== value)) {
+      setError("Οι επιπλέον ημερομηνίες πρέπει να είναι έγκυρες, στη μορφή ΕΕΕΕ-ΜΜ-ΗΗ.");
+      return;
+    }
+    const invalidConfirmedMeeting = confirmedMeetings.some((meeting) =>
+      !/^\d{4}-\d{2}-\d{2}$/.test(meeting.date) ||
+      Number.isNaN(new Date(meeting.date + "T12:00:00").getTime()) ||
+      new Date(meeting.date + "T12:00:00").toISOString().slice(0, 10) !== meeting.date ||
+      !/^\d{2}:\d{2}$/.test(meeting.time));
+    if (invalidConfirmedMeeting) {
+      setError("Έλεγξε την ημερομηνία και την ώρα των επιβεβαιωμένων συναντήσεων.");
+      return;
+    }
+    const dates = [...new Set([date, ...extraDates, ...confirmedMeetings.map((item) => item.date)])].sort();
+    const meetingTimeByDate = new Map(confirmedMeetings.map((item) => [item.date, item.time]));
+    if (dates.length > 1 && seriesFrequency === "once") {
+      setError("Επίλεξε συχνότητα επανάληψης για τις επιπλέον ημερομηνίες.");
+      return;
+    }
+    if (seriesFrequency !== "once" && (seriesTotal < 1 || seriesTotal > 100 || seriesSession < 1 || seriesSession + dates.length - 1 > seriesTotal)) {
+      setError("Έλεγξε τον συνολικό αριθμό συναντήσεων και τον αριθμό της τρέχουσας συνάντησης.");
+      return;
+    }
     setSaving(true);
     setError(null);
 
@@ -6029,6 +6104,10 @@ function BookingForm({
 
       const values = {
         booking_date: date,
+        series_id: seriesFrequency === "once" ? null : (existing?.series_id || `series-${date}-${user.uid}`),
+        series_frequency: seriesFrequency,
+        series_total: seriesFrequency === "once" ? 1 : seriesTotal,
+        series_session: seriesFrequency === "once" ? 1 : seriesSession,
         therapist_name: name.trim(),
         therapist_role: coordinatorRole.trim() || null,
         therapist_email: coordinatorEmail,
@@ -6074,31 +6153,45 @@ function BookingForm({
       };
 
       if (existing) {
-        await updateDoc(bookingRef, {
-          ...values,
-          owner_uid: existing.owner_uid,
-          owner_name: existing.owner_name || existing.therapist_name,
-          updated_at: serverTimestamp(),
+        await runTransaction(db, async (transaction) => {
+          const refs = [...new Set(extraDates.filter((itemDate) => itemDate !== date))].map((itemDate) => doc(db, "bookings", itemDate));
+          const snapshots = await Promise.all([transaction.get(bookingRef), ...refs.map((ref) => transaction.get(ref))]);
+          if (!snapshots[0].exists()) throw new Error("Η αρχική συνάντηση δεν υπάρχει πλέον.");
+          if (snapshots.slice(1).some((snapshot) => snapshot.exists())) throw Object.assign(new Error("DATE_ALREADY_BOOKED"), { code: "date-already-booked" });
+          transaction.update(bookingRef, {
+            ...values, owner_uid: existing.owner_uid,
+            owner_name: existing.owner_name || existing.therapist_name,
+            updated_at: serverTimestamp(),
+          });
+          refs.forEach((ref) => transaction.set(ref, {
+            ...values, booking_date: ref.id, series_session: Math.max(1, seriesSession + dates.indexOf(ref.id)),
+            action_time: meetingTimeByDate.get(ref.id) || values.action_time,
+            owner_uid: existing.owner_uid, owner_name: existing.owner_name || existing.therapist_name,
+            created_at: serverTimestamp(), updated_at: serverTimestamp(),
+          }));
         });
-
         const savedBooking = { ...existing, ...values };
         clearLocalDraft(bookingDraftKey);
         onSaved(savedBooking);
         void notifyAdmin("update", savedBooking).then(onEmailStatus);
       } else {
         await runTransaction(db, async (transaction) => {
-          const current = await transaction.get(bookingRef);
-          if (current.exists()) {
+          const refs = dates.map((itemDate) => doc(db, "bookings", itemDate));
+          // Firestore requires every read to precede every write in a transaction.
+          const snapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
+          if (snapshots.some((snapshot) => snapshot.exists())) {
             throw Object.assign(new Error("DATE_ALREADY_BOOKED"), { code: "date-already-booked" });
           }
-
-          transaction.set(bookingRef, {
+          refs.forEach((ref, index) => transaction.set(ref, {
             ...values,
+            booking_date: dates[index],
+            series_session: seriesFrequency === "once" ? 1 : seriesSession + index,
+            action_time: meetingTimeByDate.get(dates[index]) || values.action_time,
             owner_uid: user.uid,
             owner_name: ownerName?.trim() || getPortalName() || name.trim(),
             created_at: serverTimestamp(),
             updated_at: serverTimestamp(),
-          });
+          }));
         });
 
         const savedBooking = {
@@ -6142,6 +6235,55 @@ function BookingForm({
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="rounded-xl border border-teal-200 bg-teal-50 p-4 space-y-3">
+          <h4 className="font-semibold text-teal-950">Επανάληψη / σειρά συναντήσεων</h4>
+          <label className="block text-sm">Συχνότητα
+            <select value={seriesFrequency} onChange={(event) => setSeriesFrequency(event.target.value as typeof seriesFrequency)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2">
+              <option value="once">Μία φορά</option><option value="monthly">Μία φορά τον μήνα</option>
+              <option value="twice_monthly">Δύο φορές τον μήνα</option><option value="custom">Συγκεκριμένες ημερομηνίες</option>
+            </select>
+          </label>
+          {seriesFrequency !== "once" && <>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-sm">Σύνολο συναντήσεων<input className="mt-1 w-full rounded-lg border p-2" type="number" min="1" max="100" value={seriesTotal} onChange={(e) => setSeriesTotal(Number(e.target.value))}/></label>
+              <label className="text-sm">Αριθμός τρέχουσας συνάντησης<input className="mt-1 w-full rounded-lg border p-2" type="number" min="1" max={seriesTotal} value={seriesSession} onChange={(e) => setSeriesSession(Number(e.target.value))}/></label>
+            </div>
+            <div className="rounded-lg border border-teal-200 bg-white p-3 space-y-2">
+              <p className="text-sm font-semibold text-teal-950">Προσθήκη επιβεβαιωμένης συνάντησης</p>
+              <p className="text-xs text-slate-600">Διάλεξε ημερομηνία και ώρα. Επιτρέπονται και παλιότερες ημερομηνίες. Η συχνότητα δεν δημιουργεί αυτόματα συναντήσεις.</p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className="text-xs font-semibold">Ημερομηνία
+                  <input type="date" className="mt-1 w-full rounded-lg border border-slate-300 p-2" value={nextMeetingDate} onChange={(e) => setNextMeetingDate(e.target.value)}/>
+                </label>
+                <label className="text-xs font-semibold">Ώρα έναρξης
+                  <input type="time" className="mt-1 w-full rounded-lg border border-slate-300 p-2" value={nextMeetingTime} onChange={(e) => setNextMeetingTime(e.target.value)}/>
+                </label>
+              </div>
+              <button type="button" className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white" onClick={() => {
+                if (!nextMeetingDate || !nextMeetingTime) {
+                  setError("Επίλεξε ημερομηνία και ώρα πριν προσθέσεις τη συνάντηση.");
+                  return;
+                }
+                if (nextMeetingDate === date || confirmedMeetings.some((meeting) => meeting.date === nextMeetingDate)) {
+                  setError("Η ημερομηνία υπάρχει ήδη στη λίστα αυτής της δράσης.");
+                  return;
+                }
+                setError(null);
+                setConfirmedMeetings((previous) => [...previous, { date: nextMeetingDate, time: nextMeetingTime }]
+                  .sort((a, b) => a.date.localeCompare(b.date)));
+                setNextMeetingDate("");
+                setNextMeetingTime("");
+              }}>+ Προσθήκη συνάντησης</button>
+              {confirmedMeetings.map((meeting) => (
+                <div key={meeting.date} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-teal-50 px-3 py-2 text-xs">
+                  <span className="font-semibold">{formatDateGreek(meeting.date)} · {meeting.time}</span>
+                  <button type="button" className="font-semibold text-red-700" onClick={() => setConfirmedMeetings((previous) => previous.filter((item) => item.date !== meeting.date))}>Αφαίρεση</button>
+                </div>
+              ))}
+            </div>
+            <p className="text-xs text-slate-600">Η επόμενη συνάντηση θα προστεθεί μόνο όταν την ορίσεις εσύ. Οι ήδη αποθηκευμένες συναντήσεις δεν αλλάζουν αυτόματα.</p>
+          </>}
+        </div>
         <div>
           <label className="mb-1.5 block text-sm font-medium" htmlFor="name">
             Βασικός συντονιστής / θεραπευτής <span className="text-red-600">*</span>
