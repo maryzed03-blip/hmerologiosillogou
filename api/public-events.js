@@ -88,16 +88,16 @@ export default async function handler(request, response) {
       const sorted = items.sort((a,b) => a.booking_date.localeCompare(b.booking_date));
       return sorted.find((item) => item.booking_date >= today) || sorted[sorted.length - 1];
     });
-    const active = (item) => item.booking_date >= today || (item.series_id && item.series_session < item.series_total);
-    const upcoming = uniqueEvents
-      .filter(active)
+    // Confirmed upcoming dates take priority over undated active series.
+    const hasUpcoming = (item) => item.booking_date >= today;
+    const isOngoing = (item) => Boolean(item.series_id && item.series_session < item.series_total);
+    const upcoming = uniqueEvents.filter(hasUpcoming)
       .sort((a, b) => a.booking_date.localeCompare(b.booking_date));
-
-    const recentPast = uniqueEvents
-      .filter((event) => !active(event))
+    const ongoing = uniqueEvents.filter((item) => !hasUpcoming(item) && isOngoing(item))
       .sort((a, b) => b.booking_date.localeCompare(a.booking_date));
-
-    const events = [...upcoming, ...recentPast].slice(0, limit);
+    const recentPast = uniqueEvents.filter((item) => !hasUpcoming(item) && !isOngoing(item))
+      .sort((a, b) => b.booking_date.localeCompare(a.booking_date));
+    const events = [...upcoming, ...ongoing, ...recentPast].slice(0, limit);
     return response.status(200).json({ ok: true, today, events });
   } catch (error) {
     console.error("Public events API error", error);
