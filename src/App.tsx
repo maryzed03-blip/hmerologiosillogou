@@ -4,6 +4,9 @@ import {
   deleteDoc,
   doc,
   onSnapshot,
+  query,
+  where,
+  documentId,
   runTransaction,
   serverTimestamp,
   setDoc,
@@ -2807,6 +2810,7 @@ function ManageApp({ role, embedded = false, memberName = "" }: { role: ManageRo
       {viewBooking && (
         <BookingDetails
           booking={viewBooking}
+          seriesMeetings={viewBooking.series_id ? bookings.filter(item => item.series_id === viewBooking.series_id) : []}
           canManage={!STATIC_BOOKINGS.some(item => item.id === viewBooking.id) && (role === "admin" || bookingOwnedByMember(viewBooking, memberName))}
           canShareUrl={
             role === "admin" ||
@@ -2932,6 +2936,71 @@ function ActivityCard({
       </div>
     </article>
   );
+}
+
+// Resolve shared event links independently of the full calendar.
+function PublicEventsRoute() {
+  const [eventId, setEventId] = useState(() => new URLSearchParams(window.location.search).get("event"));
+  function returnToEvents() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("event");
+    url.searchParams.delete("view");
+    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    setEventId(null);
+    window.scrollTo({ top: 0 });
+    if (window.parent !== window) window.parent.postMessage({ type: "SEPSYG_SCROLL_TO_EMBED_TOP", source: "calendar" }, "*");
+  }
+  return eventId ? <DirectPublicEvent key={eventId} eventId={eventId} onClose={returnToEvents} /> : <PublicEventsApp />;
+}
+
+function DirectPublicEvent({ eventId, onClose }: { eventId: string; onClose: () => void }) {
+  const [booking, setBooking] = useState<Booking | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [meetings, setMeetings] = useState<Booking[]>([]);
+  const [therapists, setTherapists] = useState<TherapistDirectoryItem[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    let stop: (() => void) | undefined;
+    const fallback = STATIC_BOOKINGS.find(item => item.booking_date === eventId && item.is_public) ?? null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(eventId)) { setLoading(false); return; }
+    function fail(err: unknown) {
+      if (cancelled) return;
+      setBooking(fallback);
+      setError(firebaseMessage(err, "Δεν ήταν δυνατή η φόρτωση της δράσης."));
+      setLoading(false);
+    }
+    void ensureAnonymousUser().then(() => {
+      if (cancelled) return;
+      stop = onSnapshot(query(collection(db, "bookings"), where(documentId(), "==", eventId)), snapshot => {
+        if (cancelled) return;
+        const item = snapshot.docs[0];
+        const result = item ? bookingFromSnapshot(item) : fallback;
+        setBooking(result?.is_public ? result : null);
+        setError("");
+        setLoading(false);
+      }, fail);
+    }).catch(fail);
+    return () => { cancelled = true; stop?.(); };
+  }, [eventId]);
+  const seriesId = booking?.series_id;
+  useEffect(() => {
+    setMeetings([]);
+    if (!seriesId) return;
+    return onSnapshot(query(collection(db, "bookings"), where("series_id", "==", seriesId), where("is_public", "==", true)), snapshot => {
+      setMeetings(snapshot.docs.map(bookingFromSnapshot).filter(item => item.is_public));
+    }, err => console.warn("Public series load failed", err));
+  }, [seriesId]);
+  useEffect(() => {
+    let cancelled = false;
+    void loadTherapistDirectory().then(items => { if (!cancelled) setTherapists(items); });
+    return () => { cancelled = true; };
+  }, []);
+  if (booking) return <div className="sepsyg-public-page"><PublicBookingDetails booking={booking} therapistDirectory={therapists} seriesMeetings={meetings.length ? meetings : [booking]} inlineMode onClose={onClose} /></div>;
+  return <div className="sepsyg-public-page"><main className="sepsyg-public-wrap sepsyg-public-main">
+    <div className="sepsyg-empty-state" role="status">{loading ? "Φόρτωση δράσης…" : error || "Η δράση δεν είναι διαθέσιμη."}</div>
+    <button type="button" className="sepsyg-event-action" onClick={onClose}>← Επιστροφή στις δράσεις</button>
+  </main></div>;
 }
 
 function PublicEventsApp() {
@@ -3576,6 +3645,7 @@ function PublicBookingDetails({
   onClose,
   previewMode = false,
   inlineMode = false,
+  internalOverview = false,
   seriesMeetings = [],
 }: {
   booking: Booking;
@@ -3583,6 +3653,7 @@ function PublicBookingDetails({
   onClose: () => void;
   previewMode?: boolean;
   inlineMode?: boolean;
+  internalOverview?: boolean;
   seriesMeetings?: Booking[];
 }) {
   const isCompleted = isBookingCompleted(booking);
@@ -3654,10 +3725,10 @@ function PublicBookingDetails({
 
   const detailsContent = (
     <div
-      className={`w-full bg-[#F7EFE8] text-[#263B39] ${inlineMode ? "sepsyg-inline-event-detail" : ""}`}
+      className={`w-full bg-[#F7EFE8] text-[#263B39] ${inlineMode ? "sepsyg-inline-event-detail" : ""} ${internalOverview ? "sepsyg-internal-overview-content" : ""}`}
     >
       <div className="mx-auto w-full max-w-[1480px] px-3 py-3 sm:px-5 sm:py-5 lg:px-7">
-        <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-[#174B49]/10 bg-white/90 px-4 py-3 shadow-sm">
+        {!internalOverview && <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-[#174B49]/10 bg-white/90 px-4 py-3 shadow-sm">
           <button
             type="button"
             onClick={onClose}
@@ -3668,7 +3739,7 @@ function PublicBookingDetails({
           {previewMode && (
             <span className="sepsyg-preview-badge">ΠΡΟΕΠΙΣΚΟΠΗΣΗ — δεν έχει δημοσιευτεί ακόμη</span>
           )}
-        </div>
+        </div>}
 
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(300px,0.78fr)_minmax(0,1.45fr)] xl:gap-6">
           <aside className="space-y-4">
@@ -3769,7 +3840,7 @@ function PublicBookingDetails({
               <div className="grid grid-cols-[100px_1fr] items-center gap-3 rounded-2xl border border-[#174B49]/10 bg-white p-3">
                 <img src={booking.detail_image_url} alt="" className="h-[92px] w-[100px] rounded-xl object-cover" />
                 {previewMode ? (
-                  <p className="m-0 text-xs font-bold text-[#667875]">Προεπισκόπηση δεύτερης εικόνας</p>
+                  <p className="m-0 text-xs font-bold text-[#667875]">{internalOverview ? "Δεύτερη εικόνα" : "Προεπισκόπηση δεύτερης εικόνας"}</p>
                 ) : !isCompleted ? (
                   <button type="button" className="rounded-xl bg-[#008D8B] px-3 py-3 text-sm font-extrabold text-white" onClick={() => setShowForm(true)}>
                     Δήλωσε συμμετοχή
@@ -5784,7 +5855,7 @@ export default function App() {
   if (path === "/articles") return <PublicArticlesApp />;
   if (path === "/articles-embed") return <PublicArticlesApp embedOnly />;
   if (path.startsWith("/article/")) return <PublicSingleArticleApp articleId={decodeURIComponent(path.slice("/article/".length))} />;
-  return <PublicEventsApp />;
+  return <PublicEventsRoute />;
 }
 
 function formatDateGreek(isoDate: string) {
@@ -7045,6 +7116,7 @@ function OptionalField({
 
 function BookingDetails({
   booking,
+  seriesMeetings,
   canManage,
   canShareUrl,
   onClose,
@@ -7056,6 +7128,7 @@ function BookingDetails({
   onDeleted,
 }: {
   booking: Booking;
+  seriesMeetings: Booking[];
   canManage: boolean;
   canShareUrl: boolean;
   onClose: () => void;
@@ -7072,6 +7145,8 @@ function BookingDetails({
   const [error, setError] = useState<string | null>(null);
   const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
   const [urlCopied, setUrlCopied] = useState(false);
+  const [showMove, setShowMove] = useState(false);
+  const busy = deleting || moving || approving;
 
   function offsetDate(isoDate: string, delta: number) {
     const [year, month, day] = isoDate.split("-").map(Number);
@@ -7290,79 +7365,28 @@ function BookingDetails({
   }
 
   const isCompleted = booking.status === "completed";
+  const showAdminActions = (canShareUrl && (booking.is_public || booking.approval_status === "pending")) || (canManage && !isCompleted) || (canApprove && !isCompleted);
 
   return (
-    <Modal onClose={deleting || moving || approving ? undefined : onClose}>
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className={`text-xs font-semibold uppercase tracking-wide ${isCompleted ? "text-violet-700" : "text-emerald-700"}`}>
-            {isCompleted ? "Πραγματοποιημένη δράση" : "Δεσμευμένη ημερομηνία"}
-          </p>
-          <h3 className="mt-1 text-lg font-semibold capitalize">{formatDateGreek(booking.booking_date)}</h3>
-        </div>
-        <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${isCompleted ? "bg-violet-100 text-violet-800" : "bg-emerald-100 text-emerald-800"}`}>
-          {isCompleted ? "Ολοκληρώθηκε" : "Κρατημένη"}
-        </span>
-      </div>
-
-      <dl className="mt-6 space-y-4 text-sm">
-        <DetailRow label="Συντονιστές" value={coordinatorsLabel(booking)} />
-        <DetailRow label="Ιδιότητα βασικού συντονιστή" value={booking.therapist_role || "—"} />
-        {booking.additional_coordinator_name && (
-          <DetailRow label="Ιδιότητα 2ου συντονιστή" value={booking.additional_coordinator_role || "—"} />
-        )}
-        {booking.third_coordinator_name && (
-          <DetailRow label="Ιδιότητα 3ου συντονιστή" value={booking.third_coordinator_role || "—"} />
-        )}
-        {booking.fourth_coordinator_name && (
-          <DetailRow label="Ιδιότητα 4ου συντονιστή" value={booking.fourth_coordinator_role || "—"} />
-        )}
-        <DetailRow label="Ώρα" value={booking.action_time} />
-        <DetailRow label="Τοποθεσία" value={booking.location || null} />
-        <DetailRow label="Θέμα" value={booking.topic} />
-        <DetailRow label="Περιγραφή" value={richTextToPlainText(booking.description)} />
-        <DetailRow label="Κατηγορία" value={activityCategoryLabel(booking)} />
-        <DetailRow label="Γενική τιμή" value={activityPriceLabel(booking)} />
-        {booking.offers_member_discount && (
-          <DetailRow label="Τιμή Μελών / Φίλων" value={booking.member_price || null} />
-        )}
-        {!isCompleted && (
-          <DetailRow
-            label="Δημόσιο πρόγραμμα"
-            value={
-              booking.approval_status === "pending"
-                ? "Αναμονή έγκρισης"
-                : booking.is_public ? "Εμφανίζεται δημόσια" : "Δεν εμφανίζεται δημόσια"
-            }
-          />
-        )}
-      </dl>
-
-      {canShareUrl && booking.is_public && (
-        <div className="sepsyg-internal-share-box">
-          <span>Σύνδεσμος δημόσιας δράσης</span>
-          <code>{eventPublicUrl(booking.booking_date)}</code>
-          <button type="button" onClick={() => void copyEventUrl()}>{urlCopied ? "✓ Αντιγράφηκε" : "Αντιγραφή URL"}</button>
-        </div>
-      )}
-
-      {canShareUrl && !booking.is_public && booking.approval_status === "pending" && (
-        <p className="sepsyg-url-pending">Το δημόσιο URL θα εμφανιστεί εδώ μόλις εγκριθεί η δράση.</p>
-      )}
-
-      {approvalNotice && (
-        <p className={`mt-4 rounded-md px-3 py-2 text-sm ${!approvalNotice.includes("Δεν στάλθηκε") ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>{approvalNotice}</p>
-      )}
-
-
-      {isCompleted && (
-        <p className="mt-5 rounded-lg bg-violet-50 px-3 py-2 text-xs leading-5 text-violet-900">
-          Αυτή η δράση έχει ήδη πραγματοποιηθεί.
-        </p>
-      )}
-
-      {canManage && !isCompleted && (
-        <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+    <Modal workspace>
+      <section className="sepsyg-action-overview">
+        <header className="sepsyg-overview-header">
+          <div className="sepsyg-overview-heading">
+            <span>Ημερολόγιο · Προβολή δράσης</span>
+            <h2>{booking.topic || "Δράση Συλλόγου"}</h2>
+            <p>{formatDateGreek(booking.booking_date)}{booking.action_time ? ` · ${booking.action_time}` : ""} · {isBookingCompleted(booking) ? "Πραγματοποιημένη" : booking.approval_status === "pending" ? "Αναμονή έγκρισης" : booking.is_public ? "Δημοσιευμένη" : "Μη δημοσιευμένη"}</p>
+          </div>
+          <div className="sepsyg-overview-actions">
+            {canManage && !isCompleted && <button type="button" aria-expanded={showMove} disabled={busy} onClick={() => setShowMove(value => !value)}>Αλλαγή ημερομηνίας</button>}
+            {canManage && <button type="button" className="sepsyg-overview-edit" disabled={busy} onClick={onEdit}>Επεξεργασία</button>}
+            <button type="button" className="sepsyg-overview-close" aria-label="Κλείσιμο προβολής" disabled={busy} onClick={onClose}>×</button>
+          </div>
+        </header>
+        {error && <p role="alert" className="sepsyg-overview-message bg-red-50 text-red-700">{error}</p>}
+        {approvalNotice && <p role="status" className="sepsyg-overview-message bg-emerald-50 text-emerald-800">{approvalNotice}</p>}
+        <div className="sepsyg-overview-scroll">
+      {showMove && canManage && !isCompleted && (
+        <div className="sepsyg-overview-move">
           <p className="mb-2 text-xs font-semibold text-slate-700">Μετακίνηση ημερομηνίας</p>
           <div className="grid grid-cols-2 gap-2">
             <button type="button" onClick={() => void handleMove(-1)} disabled={moving || deleting || approving} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50">← Προηγούμενη ημέρα</button>
@@ -7370,6 +7394,7 @@ function BookingDetails({
           </div>
           <div className="mt-2 flex flex-col gap-2 sm:flex-row">
             <input
+              key={booking.booking_date}
               id={`move-date-${booking.booking_date}`}
               type="date"
               min="2026-07-01"
@@ -7393,71 +7418,33 @@ function BookingDetails({
           {moving && <p className="mt-2 text-xs text-slate-500">Μεταφορά δράσης…</p>}
         </div>
       )}
+          <PublicBookingDetails booking={booking} therapistDirectory={[]} onClose={onClose} previewMode inlineMode internalOverview seriesMeetings={seriesMeetings} />
+          {showAdminActions && <details className="sepsyg-overview-secondary">
+            <summary>Πρόσθετες ενέργειες διαχείρισης</summary>
+      {canShareUrl && booking.is_public && (
+        <div className="sepsyg-internal-share-box">
+          <span>Σύνδεσμος δημόσιας δράσης</span>
+          <code>{eventPublicUrl(booking.booking_date)}</code>
+          <button type="button" onClick={() => void copyEventUrl()}>{urlCopied ? "✓ Αντιγράφηκε" : "Αντιγραφή URL"}</button>
+        </div>
+      )}
 
-      {error && <p className="mt-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {canShareUrl && !booking.is_public && booking.approval_status === "pending" && (
+        <p className="sepsyg-url-pending">Το δημόσιο URL θα εμφανιστεί εδώ μόλις εγκριθεί η δράση.</p>
+      )}
 
-      <div className="mt-6 flex flex-wrap justify-end gap-2">
-        {canApprove && !isCompleted && (
-          <button
-            type="button"
-            onClick={() => void handleApprove()}
-            disabled={approving || deleting}
-            className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-          >
-            {approving ? "Έγκριση…" : "Έγκριση & δημοσίευση"}
-          </button>
-        )}
 
-        {canManage && !isCompleted && (
-          <>
-            <button
-              type="button"
-              onClick={handleDelete}
-              disabled={deleting || moving}
-              className="rounded-lg border border-red-300 bg-white px-4 py-2.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60"
-            >
-              {deleting ? "Ακύρωση…" : "Ακύρωση δέσμευσης"}
-            </button>
-          </>
-        )}
-        {canManage && (
-            <button
-              type="button"
-              onClick={onEdit}
-              disabled={deleting || moving}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium hover:bg-slate-50 disabled:opacity-60"
-            >
-              Επεξεργασία
-            </button>
-        )}
-
-        <button
-          type="button"
-          onClick={onClose}
-          disabled={deleting || moving}
-          className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
-        >
-          Κλείσιμο
-        </button>
-      </div>
+            <div className="sepsyg-overview-secondary-actions">
+              {canApprove && !isCompleted && <button type="button" disabled={busy} onClick={() => void handleApprove()}>{approving ? "Έγκριση…" : "Έγκριση & δημοσίευση"}</button>}
+              {canManage && !isCompleted && <button type="button" className="sepsyg-overview-danger" disabled={busy} onClick={() => void handleDelete()}>{deleting ? "Ακύρωση…" : "Ακύρωση δέσμευσης"}</button>}
+            </div>
+          </details>}
+        </div>
+      </section>
     </Modal>
   );
 }
 
-function DetailRow({ label, value }: { label: string; value: string | null }) {
-  const isEmpty = !value || !value.trim();
-
-  return (
-    <div>
-      <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</dt>
-      <dd className={`mt-1 leading-6 ${isEmpty ? "italic text-slate-400" : "text-slate-900"}`}>
-        {isEmpty ? PLACEHOLDER : value}
-      </dd>
-    </div>
-  );
-}
-
-let sepsygModalLockCount = 0;
 
 function useModalScrollLock() {
   useEffect(() => {
