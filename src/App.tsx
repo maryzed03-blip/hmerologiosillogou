@@ -7446,6 +7446,8 @@ function BookingDetails({
 }
 
 
+let sepsygModalLockCount = 0;
+
 function useModalScrollLock() {
   useEffect(() => {
     if (typeof window === "undefined") return;
