@@ -155,6 +155,103 @@
 
   installCarrdScrollBridge();
 
+  var profileOverlay = null;
+  var profileFrame = null;
+  var profilePreviousOverflow = "";
+  var profilePreviousFocus = null;
+  var mapOrigin = "https://syllogosmap.vercel.app";
+  var initialProfile = new URL(location.href).searchParams.get("profile");
+  var profilePending = Boolean(initialProfile);
+  var newsletterAfterProfile = null;
+  function validProfile(id) {
+    return typeof id === "string" && id.length > 0 && id.length <= 512 && !/[\u0000-\u001f\/]/.test(id);
+  }
+  function updateProfileAddress(id) {
+    var url = new URL(location.href);
+    if (id) url.searchParams.set("profile",id);
+    else url.searchParams.delete("profile");
+    history.replaceState(history.state,"",url.href);
+  }
+  function closeWebsiteProfile() {
+    if (!profileOverlay) return;
+    profileOverlay.remove();
+    profileOverlay = null;
+    profileFrame = null;
+    profilePending = false;
+    document.body.style.overflow = profilePreviousOverflow;
+    updateProfileAddress(null);
+    if (profilePreviousFocus && profilePreviousFocus.isConnected) profilePreviousFocus.focus({preventScroll:true});
+    if (newsletterAfterProfile) newsletterAfterProfile();
+  }
+  function openWebsiteProfile(id) {
+    if (!validProfile(id)) {profilePending=false;updateProfileAddress(null);if(newsletterAfterProfile)newsletterAfterProfile();return;}
+    if (profileOverlay) return;
+    profilePending = true;
+    updateProfileAddress(id);
+    var newsletter = document.getElementById("sepsyg-newsletter-popup-v73");
+    if (newsletter) {newsletter.classList.remove("is-open");newsletter.setAttribute("aria-hidden","true");}
+    profilePreviousFocus = document.activeElement;
+    profilePreviousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    var overlay = document.createElement("div");
+    overlay.id = "sepsyg-website-profile";
+    overlay.setAttribute("role","dialog");
+    overlay.setAttribute("aria-modal","true");
+    overlay.setAttribute("aria-label","Βιογραφικό θεραπευτή");
+    overlay.style.cssText = "position:fixed;inset:0;z-index:2147483100;background:rgba(9,42,41,.58);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;";
+    var frame = document.createElement("iframe");
+    frame.title = "Βιογραφικό θεραπευτή";
+    frame.style.cssText = "border:0;width:100%;height:100%;background:transparent;";
+    var url = new URL(mapOrigin+"/");
+    url.searchParams.set("profile",id);
+    url.searchParams.set("profileOnly","1");
+    var close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "×";
+    close.setAttribute("aria-label","Κλείσιμο βιογραφικού");
+    close.style.cssText = "position:absolute;top:12px;right:12px;z-index:2;border:1px solid #DCE4E1;border-radius:50%;width:40px;height:40px;background:white;color:#174B49;font-size:26px;cursor:pointer;";
+    close.addEventListener("click",closeWebsiteProfile);
+    overlay.appendChild(frame);
+    overlay.appendChild(close);
+    profileOverlay=overlay;profileFrame=frame;
+    document.body.appendChild(overlay);
+    frame.src=url.href;
+    close.focus({preventScroll:true});
+  }
+  function isMapFrame(frame) {
+    try {return new URL(frame.src).origin===mapOrigin && !new URL(frame.src).searchParams.has("portal");}catch(e){return false;}
+  }
+  function enableMapFrame(frame) {
+    if(isMapFrame(frame)&&frame!==profileFrame&&frame.contentWindow)frame.contentWindow.postMessage({type:"SEPSYG_PROFILE_BRIDGE_READY"},mapOrigin);
+  }
+  window.addEventListener("message",function(event){
+    if(event.origin!==mapOrigin||!event.data)return;
+    var type=event.data.type;
+    if(profileFrame && event.source===profileFrame.contentWindow){
+      if(type==="SEPSYG_PROFILE_CLOSED"||type==="SEPSYG_PROFILE_UNAVAILABLE"){
+        closeWebsiteProfile();
+        if(type==="SEPSYG_PROFILE_UNAVAILABLE")window.alert("Το βιογραφικό δεν είναι διαθέσιμο.");
+      }
+      return;
+    }
+    var frame=Array.prototype.find.call(document.querySelectorAll("iframe"),function(f){return f.contentWindow===event.source&&isMapFrame(f);});
+    if(!frame)return;
+    if(type==="SEPSYG_EMBED_READY")enableMapFrame(frame);
+    if(type==="SEPSYG_PROFILE_OPEN")openWebsiteProfile(event.data.id);
+  });
+  document.addEventListener("keydown",function(e){if(e.key==="Escape"&&profileOverlay){e.preventDefault();closeWebsiteProfile();}});
+  function initWebsiteProfiles(){
+    document.querySelectorAll("iframe").forEach(function(f){
+      if(!isMapFrame(f))return;
+      enableMapFrame(f);
+      f.addEventListener("load",function(){enableMapFrame(f);});
+    });
+    if(initialProfile)openWebsiteProfile(initialProfile);
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",initWebsiteProfiles,{once:true});
+  else initWebsiteProfiles();
+
+
   function applySpecial(config, root, fields, general) {
     if (config.section === "hero") {
       var bg = fields.background_image;
@@ -461,49 +558,31 @@
             "Εγγραφή";
         }
 
-        var subscribed = false;
-        var dismissed = false;
-
-        try {
-          subscribed =
-            localStorage.getItem(
-              "sepsyg_newsletter_subscribed"
-            ) === "1";
-
-          dismissed =
-            sessionStorage.getItem(
-              "sepsyg_newsletter_popup_dismissed"
-            ) === "1";
-        } catch (error) {}
-
-        if (
-          !subscribed &&
-          !dismissed &&
-          !popup.dataset.scheduled
-        ) {
-          popup.dataset.scheduled = "1";
-
-          setTimeout(function () {
-            popup.removeAttribute(
-              "aria-hidden"
-            );
-
-            popup.classList.add(
-              "is-open"
-            );
-
-            var emailField =
-              popup.querySelector(
-                'input[type="email"]'
-              );
-
-            setTimeout(function () {
-              if (emailField) {
-                emailField.focus();
-              }
-            }, 260);
-          }, 650);
+        function scheduleNewsletter() {
+          if (profilePending || profileOverlay || popup.dataset.scheduled || popup.classList.contains("is-open")) return;
+          var subscribed=false, dismissed=false;
+          try {
+            subscribed=localStorage.getItem("sepsyg_newsletter_subscribed")==="1";
+            dismissed=sessionStorage.getItem("sepsyg_newsletter_popup_dismissed")==="1";
+          }catch(error){}
+          if(subscribed||dismissed||popup.classList.contains("is-success"))return;
+          popup.dataset.scheduled="1";
+          setTimeout(function(){
+            delete popup.dataset.scheduled;
+            if(profilePending||profileOverlay)return;
+            try {
+              if(localStorage.getItem("sepsyg_newsletter_subscribed")==="1"||sessionStorage.getItem("sepsyg_newsletter_popup_dismissed")==="1")return;
+            }catch(error){}
+            if(popup.dataset.shown==="1")return;
+            popup.dataset.shown="1";
+            popup.removeAttribute("aria-hidden");
+            popup.classList.add("is-open");
+            var emailField=popup.querySelector('input[type="email"]');
+            setTimeout(function(){if(emailField&&popup.classList.contains("is-open")&&!profilePending)emailField.focus();},260);
+          },650);
         }
+        newsletterAfterProfile=scheduleNewsletter;
+        scheduleNewsletter();
       }
     }
   }
