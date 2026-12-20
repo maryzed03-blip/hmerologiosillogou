@@ -674,7 +674,45 @@
     });
   }
 
+  // Testimonials below the existing Carrd activities block.
+  function installTestimonials() {
+    var anchor = document.getElementById("sepsyg-activities-v1");
+    if (!anchor || document.getElementById("sepsyg-home-testimonials")) return;
+    var section = document.createElement("section");
+    section.id = "sepsyg-home-testimonials";
+    section.hidden = true;
+    section.style.cssText = "max-width:1120px;margin:36px auto;padding:24px 16px;color:#174B49;font-family:Arial,sans-serif;text-align:left";
+    anchor.insertAdjacentElement("afterend",section);
+    function el(tag, value, css) { var n=document.createElement(tag); n.textContent=value||""; if(css)n.style.cssText=css;return n; }
+    fetch("https://hmerologiosillogou.vercel.app/api/actions?route=feedback",{cache:"no-store"})
+      .then(function(r){if(!r.ok)throw Error();return r.json();})
+      .then(function(d){
+        if(!d.ok||!Array.isArray(d.items)||!d.items.length)return;
+        section.appendChild(el("h2","Τι κρατούν οι συμμετέχοντες","font:500 32px Georgia,serif;margin:0 0 20px;text-align:center"));
+        var groups=new Map();
+        d.items.forEach(function(item){if(!groups.has(item.event))groups.set(item.event,[]);groups.get(item.event).push(item);});
+        var grid=el("div","","display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px");
+        Array.from(groups.entries()).slice(0,3).forEach(function(pair){
+          var event=pair[0],items=pair[1],card=el("article","","padding:20px;border:1px solid #dce5df;border-radius:16px;background:#fff9f3;min-width:0");
+          card.appendChild(el("h3",items[0].title,"font:600 19px/1.35 Georgia,serif;margin:0 0 6px"));
+          card.appendChild(el("p",new Date(event+"T12:00:00").toLocaleDateString("el-GR",{dateStyle:"long"}),"font-size:12px;color:#627472;margin:0 0 15px"));
+          items.slice(0,2).forEach(function(item){
+            var quote=el("blockquote","","margin:0 0 14px;padding:12px 0;border-top:1px solid #dce5df");
+            quote.appendChild(el("span","“","font:40px/1 Georgia,serif;color:#008D8B"));
+            quote.appendChild(el("p",item.comment,"font-size:14px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap;margin:0 0 8px;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden"));
+            quote.appendChild(el("strong",item.name,"font-size:12px"));card.appendChild(quote);
+          });
+          var link=el("a","Δες περισσότερα →","display:inline-block;color:#006B68;font-size:14px;font-weight:bold;text-decoration:underline");
+          link.href="https://hmerologiosillogou.vercel.app/events?event="+encodeURIComponent(event)+"#testimonials";card.appendChild(link);grid.appendChild(card);
+        });
+        section.appendChild(grid);section.hidden=false;
+      }).catch(function(){section.remove();});
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",installTestimonials,{once:true});
+  else installTestimonials();
+
   window.SEPSYGCMS = {
     bind: bind
   };
 })();
+
