@@ -3868,21 +3868,8 @@ function PublicBookingDetails({
               </section>
             )}
 
-            {booking.detail_image_url && (
-              <div className="grid grid-cols-[100px_1fr] items-center gap-3 rounded-2xl border border-[#174B49]/10 bg-white p-3">
-                <img src={booking.detail_image_url} alt="" className="h-[92px] w-[100px] rounded-xl object-cover" />
-                {previewMode ? (
-                  <p className="m-0 text-xs font-bold text-[#667875]">{internalOverview ? "Δεύτερη εικόνα" : "Προεπισκόπηση δεύτερης εικόνας"}</p>
-                ) : !isCompleted ? (
-                  <button type="button" className="rounded-xl bg-[#008D8B] px-3 py-3 text-sm font-extrabold text-white" onClick={() => setShowForm(true)}>
-                    Δήλωσε συμμετοχή
-                  </button>
-                ) : (
-                  <p className="m-0 text-xs font-bold text-[#667875]">Η δράση έχει ολοκληρωθεί</p>
-                )}
-              </div>
-            )}
-            {seriesMeetings.length > 0 && (
+            {isCompleted && !previewMode && <p className="rounded-xl border border-[#174B49]/10 bg-white px-4 py-3 text-center text-sm font-bold text-[#667875]">Η δράση έχει ολοκληρωθεί</p>}
+            {booking.series_frequency && booking.series_frequency !== "once" && seriesMeetings.length > 0 && (
               <div className="sepsyg-public-series">
                 <SeriesSchedule meetings={seriesMeetings} />
               </div>
@@ -3971,9 +3958,9 @@ function PublicBookingDetails({
                 </div>
               </div>
             )}
-            {!previewMode && booking.is_public && <EventFeedback key={booking.booking_date} event={booking.booking_date} title={booking.topic || "Δράση Συλλόγου"} />}
           </main>
         </div>
+        {(previewMode || booking.is_public) && <EventFeedback key={booking.booking_date} event={booking.booking_date} title={booking.topic || "Δράση Συλλόγου"} background={booking.detail_image_url || booking.image_url || undefined} preview={previewMode && (!internalOverview || !booking.is_public)} />}
       </div>
     </div>
   );
@@ -5970,6 +5957,7 @@ function BookingForm({
   const [imageUrl, setImageUrl] = useState(source?.image_url ?? "");
   const [coverImageFile, setCoverImageFile] = useState<File | null>(null);
   const [detailImageFile, setDetailImageFile] = useState<File | null>(null);
+  const [detailImageRemoved, setDetailImageRemoved] = useState(false);
   const [longDescription, setLongDescription] = useState(source?.long_description ?? "");
   const [audience, setAudience] = useState(source?.audience ?? "");
   const [programDetails, setProgramDetails] = useState(source?.program_details ?? "");
@@ -6033,7 +6021,7 @@ function BookingForm({
   const coordinatorEmail = nameProfile?.email || (directoryNameKey(name) === directoryNameKey(source?.therapist_name) ? source?.therapist_email : null) || null;
 
   const previewCoverUrl = usePreviewFileUrl(coverImageFile, imageUrl.trim() || source?.image_url);
-  const previewDetailUrl = usePreviewFileUrl(detailImageFile, source?.detail_image_url);
+  const previewDetailUrl = usePreviewFileUrl(detailImageFile, detailImageRemoved ? null : source?.detail_image_url);
   const previewCoordinatorPhoto = usePreviewFileUrl(coordinatorPhotoFile, (directoryNameKey(name) === directoryNameKey(source?.therapist_name) ? source?.coordinator_photo_url : null));
   const previewAdditionalPhoto = usePreviewFileUrl(additionalCoordinatorPhotoFile, (directoryNameKey(additionalCoordinator) === directoryNameKey(source?.additional_coordinator_name) ? source?.additional_coordinator_photo_url : null));
   const previewThirdPhoto = usePreviewFileUrl(thirdCoordinatorPhotoFile, (directoryNameKey(thirdCoordinator) === directoryNameKey(source?.third_coordinator_name) ? source?.third_coordinator_photo_url : null));
@@ -6373,7 +6361,7 @@ function BookingForm({
         mode: mode.trim() || null,
         location: location.trim() || null,
         image_url: uploadedCover || imageUrl.trim() || source?.image_url || null,
-        detail_image_url: uploadedDetail || source?.detail_image_url || null,
+        detail_image_url: uploadedDetail || (detailImageRemoved ? null : source?.detail_image_url) || null,
         long_description: sanitizeRichHtml(longDescription) || null,
         audience: sanitizeRichHtml(audience) || null,
         program_details: sanitizeRichHtml(programDetails) || null,
@@ -6947,18 +6935,19 @@ function BookingForm({
 
         <div className="rounded-xl border border-emerald-100 bg-white p-4">
           <label className="mb-1.5 block text-sm font-semibold text-emerald-950" htmlFor="detail-file">
-            Δεύτερη φωτογραφία
+            Φόντο μαρτυριών (προαιρετικό)
           </label>
           <input
             id="detail-file"
             type="file"
             accept="image/*"
-            onChange={(event) => setDetailImageFile(event.target.files?.[0] ?? null)}
+            onChange={(event) => {const file = event.target.files?.[0]; if (file) {setDetailImageFile(file); setDetailImageRemoved(false);}}}
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
           />
           <p className="mt-1.5 text-xs leading-5 text-slate-500">
-            Θα εμφανίζεται μέσα στην αναλυτική παρουσίαση της δράσης.
+            Εμφανίζεται μόνο ως φόντο πίσω από τις λευκές κάρτες μαρτυριών. Αν δεν επιλέξεις εικόνα, χρησιμοποιείται η κύρια φωτογραφία της δράσης.
           </p>
+          {previewDetailUrl && <div className="mt-3 flex flex-wrap items-center gap-3"><img src={previewDetailUrl} alt="Προεπισκόπηση φόντου μαρτυριών" className="h-20 w-32 rounded-lg object-cover"/><button type="button" className="text-sm font-semibold text-[#006B68] underline" onClick={() => {setDetailImageFile(null);setDetailImageRemoved(true);const input = document.getElementById("detail-file") as HTMLInputElement | null;if(input)input.value = "";}}>Αφαίρεση προσαρμοσμένου φόντου</button></div>}
         </div>
 
         </section>

@@ -13,14 +13,48 @@ export function FeedbackCopy({event}:{event:string}){
  const [copied,setCopied]=useState(false);
  return <button type="button" className="rounded-lg border border-[#008D8B] px-3 py-2 text-sm font-semibold text-[#006B68]" onClick={async()=>{try{await navigator.clipboard.writeText(feedbackUrl(event));setCopied(true);}catch{window.prompt("Αντέγραψε τον σύνδεσμο feedback",feedbackUrl(event));}}}>{copied?"✓ Αντιγράφηκε":"Αντιγραφή συνδέσμου feedback"}</button>;
 }
-function Quote({item}:{item:Item}){return <blockquote className="rounded-xl border border-[#174B49]/10 bg-[#FFF9F3] p-4"><span aria-hidden="true" className="font-serif text-4xl leading-none text-[#008D8B]">“</span><p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{item.comment}</p><footer className="mt-3 text-xs font-bold text-[#174B49]">{item.name}</footer></blockquote>;}
-export function EventFeedback({event,title,formOnly=false}:{event:string;title:string;formOnly?:boolean}){
+function Quote({item,compact=false}:{item:Item;compact?:boolean}){return <blockquote className="m-0 min-w-0 rounded-2xl border border-[#174B49]/10 bg-white p-5 shadow-sm sm:p-7"><span aria-hidden="true" className="block font-serif text-5xl leading-none text-[#008D8B]">“</span><p className={`whitespace-pre-wrap break-words text-base leading-7 text-slate-700 ${compact?"line-clamp-5":""}`}>{item.comment}</p><footer className="mt-4 border-t border-[#174B49]/10 pt-3 text-sm font-bold text-[#174B49]">{item.name}</footer></blockquote>;}
+function FeedbackCarousel({items,loading,error,retry,event,title,background,preview=false}:{items:Item[];loading:boolean;error:boolean;retry:()=>void;event:string;title:string;background?:string;preview?:boolean}){
+ const [active,setActive]=useState(0);
+ const dialog=useRef<HTMLDialogElement>(null),allButton=useRef<HTMLButtonElement>(null),touchStart=useRef<number|null>(null);
+ const index=items.length?Math.min(active,items.length-1):0;
+ const move=(direction:number)=>{if(items.length>1)setActive((index+direction+items.length)%items.length);};
+ return <section id="testimonials" aria-label="Μαρτυρίες συμμετεχόντων" className="relative isolate mt-6 overflow-hidden rounded-[26px] bg-[#174B49] px-4 py-9 text-white sm:px-8 sm:py-12">
+ {background&&<img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover" loading="lazy"/>}
+ <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[#102e2d]/65"/>
+ <div className="mx-auto max-w-3xl text-center">
+ <h2 className="font-serif text-3xl font-medium sm:text-4xl">Τι κρατούν οι συμμετέχοντες</h2>
+ {loading?<p role="status" className="mt-6">Φόρτωση μαρτυριών…</p>:error?<button type="button" onClick={retry} className="mt-6 rounded-full bg-white px-5 py-3 text-sm font-semibold text-[#174B49]">Δεν φορτώθηκαν — επανάληψη</button>:items.length?
+ <div className="mt-6" aria-roledescription="καρουζέλ" onTouchStart={e=>{touchStart.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{const x=touchStart.current;touchStart.current=null;if(x!==null&&e.changedTouches[0]){const dx=e.changedTouches[0].clientX-x;if(Math.abs(dx)>50)move(dx<0?1:-1);}}}>
+ <div className="text-left" aria-live="polite" aria-atomic="true"><Quote item={items[index]} compact/></div>
+ {items.length>1&&<div className="mt-4 flex items-center justify-center gap-4">
+ <button type="button" aria-label="Προηγούμενη μαρτυρία" onClick={()=>move(-1)} className="grid h-11 w-11 place-items-center rounded-full border border-white/60 bg-black/20 text-xl hover:bg-black/40">‹</button>
+ <span className="text-sm tabular-nums" aria-label={`Μαρτυρία ${index+1} από ${items.length}`}>{index+1} / {items.length}</span>
+ <button type="button" aria-label="Επόμενη μαρτυρία" onClick={()=>move(1)} className="grid h-11 w-11 place-items-center rounded-full border border-white/60 bg-black/20 text-xl hover:bg-black/40">›</button>
+ </div>}
+ </div>:<p className="mx-auto mt-6 max-w-lg rounded-2xl bg-white/95 p-5 text-[#174B49]">Δεν υπάρχουν ακόμη μαρτυρίες.</p>}
+ <div className="mt-6 flex flex-wrap justify-center gap-3">
+ {!preview&&items.length>0&&<button ref={allButton} type="button" onClick={()=>dialog.current?.showModal()} className="rounded-full bg-white px-5 py-3 text-sm font-bold text-[#174B49]">Δες τα όλα ({items.length})</button>}
+ {!preview&&<a href={feedbackUrl(event)} className="rounded-full border border-white/80 bg-black/20 px-5 py-3 text-sm font-bold text-white hover:bg-black/40">Μοιράσου την εμπειρία σου</a>}
+ </div>
+ </div>
+ <dialog ref={dialog} onClose={()=>allButton.current?.focus()} onClick={e=>{if(e.target===e.currentTarget)e.currentTarget.close();}} aria-label="Όλες οι μαρτυρίες" className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto rounded-2xl border-0 bg-[#F7EFE8] p-0 text-[#174B49] shadow-2xl backdrop:bg-black/60">
+ <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-[#174B49]/10 bg-white p-4 sm:p-6">
+ <div><h2 className="font-serif text-2xl">Όλες οι μαρτυρίες ({items.length})</h2><p className="mt-1 text-sm text-slate-600">{title}</p></div>
+ <button type="button" aria-label="Κλείσιμο μαρτυριών" onClick={()=>dialog.current?.close()} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#174B49]/20 text-xl">×</button>
+ </div>
+ <div className="grid gap-3 p-4 sm:p-6">{items.map(item=><Quote key={item.id} item={item}/>)}</div>
+ </dialog>
+ </section>;
+}
+export function EventFeedback({event,title,formOnly=false,background,preview=false}:{event:string;title:string;formOnly?:boolean;background?:string;preview?:boolean}){
  const [items,setItems]=useState<Item[]>([]),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState(false),[name,setName]=useState(""),[comment,setComment]=useState(""),[consent,setConsent]=useState(false),[website,setWebsite]=useState(""),[busy,setBusy]=useState(false),[sent,setSent]=useState(false),[error,setError]=useState("");
  const lock=useRef(false),id=useRef(""),lastPayload=useRef("");
  function load(){setLoading(true);setLoadError(false);return request(undefined,event).then(d=>setItems(d.items)).catch(()=>setLoadError(true)).finally(()=>setLoading(false));}
- useEffect(()=>{void load();},[event]);
+ useEffect(()=>{if(preview||formOnly){setLoading(false);return;}void load();},[event,preview,formOnly]);
  async function submit(e:FormEvent){e.preventDefault();if(lock.current||sent)return;lock.current=true;setBusy(true);setError("");const payload=JSON.stringify([event,name.trim(),comment.trim()]);
- try{if(lastPayload.current!==payload){id.current=crypto.randomUUID();lastPayload.current=payload;}await request({action:"submit",event,id:id.current,name,comment,consent,website});setSent(true);void load();}catch(e){setError(e instanceof Error&&e.message==="EVENT_NOT_FOUND"?"Η δράση δεν είναι πλέον διαθέσιμη.":"Η αποστολή δεν ολοκληρώθηκε. Δοκίμασε ξανά — το κείμενό σου διατηρείται.");}finally{lock.current=false;setBusy(false);}}
+ try{if(lastPayload.current!==payload){id.current=crypto.randomUUID();lastPayload.current=payload;}await request({action:"submit",event,id:id.current,name,comment,consent,website});setSent(true);}catch(e){setError(e instanceof Error&&e.message==="EVENT_NOT_FOUND"?"Η δράση δεν είναι πλέον διαθέσιμη.":"Η αποστολή δεν ολοκληρώθηκε. Δοκίμασε ξανά — το κείμενό σου διατηρείται.");}finally{lock.current=false;setBusy(false);}}
+ if(!formOnly)return <FeedbackCarousel items={preview?[]:items} loading={!preview&&loading} error={!preview&&loadError} retry={()=>void load()} event={event} title={title} background={background} preview={preview}/>;
  return <section id="testimonials" className="mt-6 space-y-5 rounded-2xl border border-[#174B49]/10 bg-white p-5 text-[#174B49]">
  {formOnly&&<><h1 className="font-serif text-2xl">{title}</h1><p className="text-sm text-slate-500">{new Date(event+"T12:00:00").toLocaleDateString("el-GR",{dateStyle:"long"})}</p></>}
  <h2 className="font-serif text-2xl">Μοιράσου την εμπειρία σου</h2>
@@ -33,7 +67,7 @@ export function EventFeedback({event,title,formOnly=false}:{event:string;title:s
  <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" required checked={consent} onChange={e=>setConsent(e.target.checked)}/>Συναινώ στη δημόσια εμφάνιση της μαρτυρίας μου μαζί με το μικρό μου όνομα, στη δράση και στην αρχική ιστοσελίδα του Συλλόγου.</label>
  {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
  <button type="submit" className={btn} disabled={busy||!consent||!name.trim()||!comment.trim()}>{busy?"Αποστολή…":"Αποστολή εμπειρίας"}</button></form>}
- <div><h2 className="mb-3 font-serif text-xl">Τι κρατούν οι συμμετέχοντες</h2>{loading?<p className="text-sm text-slate-500">Φόρτωση μαρτυριών…</p>:loadError?<button type="button" onClick={()=>void load()} className="underline text-sm">Δεν φορτώθηκαν οι μαρτυρίες — επανάληψη</button>:items.length?<div className="grid gap-3 sm:grid-cols-2">{items.map(item=><Quote key={item.id} item={item}/>)}</div>:<p className="text-sm text-slate-500">Δεν υπάρχουν ακόμη μαρτυρίες.</p>}</div>
+
  </section>;
 }
 export function FeedbackAdmin({code}:{code:string}){
