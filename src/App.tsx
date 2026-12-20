@@ -238,9 +238,14 @@ function sanitizeRichHtml(value: string, htmlInput = false) {
     const weight = element.style.fontWeight.toLowerCase();
     if (color && isSafeTextColor(color)) styles.push(`color:${escapeRichText(color)}`);
     if (fontSize && isSafeFontSize(fontSize)) styles.push(`font-size:${escapeRichText(fontSize)}`);
-    if (weight === "bold" || weight === "bolder") styles.push("font-weight:700");
-    else if (weight === "normal" || weight === "lighter") styles.push("font-weight:400");
-    else if (/^[1-9]00$/.test(weight)) styles.push(`font-weight:${weight}`);
+    const safeWeight = weight === "bold" || weight === "bolder" ? "800" :
+      weight === "normal" || weight === "lighter" ? "400" :
+      /^[1-9]00$/.test(weight) ? weight : (tag === "STRONG" || tag === "B" ? "800" : "");
+    if (safeWeight) {
+      styles.push(`font-weight:${safeWeight}`);
+      styles.push("font-synthesis:weight");
+      styles.push(`-webkit-text-stroke-width:${Number(safeWeight) >= 600 ? "0.28px" : "0px"}`);
+    }
     const decoration = element.style.textDecorationLine || element.style.textDecoration;
     if (decoration === "underline" || decoration === "none") styles.push(`text-decoration:${decoration}`);
     const safeTag = tag === "FONT" ? "span" : tag.toLowerCase();
@@ -295,12 +300,17 @@ function richTextIsBold(element: Element | null | undefined) {
 function setRichTextBold(editor: HTMLElement, range: Range, enable: boolean) {
   if (!editor.contains(range.commonAncestorContainer)) return null;
   const weight = enable ? "800" : "400";
+  const styleWeight = (element: HTMLElement) => {
+    element.style.fontWeight = weight;
+    element.style.setProperty("font-synthesis", "weight");
+    element.style.setProperty("-webkit-text-stroke-width", enable ? "0.28px" : "0px");
+  };
   const result = document.createRange();
   if (range.collapsed) {
     // A temporary caret marker makes formatting explicit for newly typed text.
     // The safe HTML serializer removes this marker before storing the value.
     const wrapper = document.createElement("span");
-    wrapper.style.fontWeight = weight;
+    styleWeight(wrapper);
     wrapper.setAttribute("data-sepsyg-caret", "1");
     const marker = document.createTextNode("\u200B");
     wrapper.appendChild(marker);
@@ -318,7 +328,7 @@ function setRichTextBold(editor: HTMLElement, range: Range, enable: boolean) {
     if (end < node.length) node.splitText(end);
     const chosen = start > 0 ? node.splitText(start) : node;
     const wrapper = document.createElement(enable ? "strong" : "span");
-    wrapper.style.fontWeight = weight;
+    styleWeight(wrapper);
     chosen.parentNode?.insertBefore(wrapper, chosen);
     wrapper.appendChild(chosen);
     first ??= chosen;
@@ -345,6 +355,7 @@ function RichTextEditor({
 }) {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const selectionRef = useRef<Range | null>(null);
+  const toolbarRangeRef = useRef<Range | null>(null);
   const lastEmitted = useRef<string | null>(null);
   const pendingSize = useRef<number | null>(null);
   const [fontSize, setFontSize] = useState(15);
@@ -434,11 +445,30 @@ function RichTextEditor({
     rememberSelection();
   }
 
-  function applyBold() {
-    if (disabled || !restoreSelection()) return;
+  function captureBoldSelection() {
     const editor = editorRef.current;
     const selection = window.getSelection();
-    if (!editor || !selection || !selection.rangeCount) return;
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    if (editor && range && editor.contains(range.commonAncestorContainer) && !range.collapsed) {
+      toolbarRangeRef.current = range.cloneRange();
+    } else if (!toolbarRangeRef.current) {
+      toolbarRangeRef.current = selectionRef.current?.cloneRange() ?? null;
+    }
+  }
+
+  function applyBold() {
+    if (disabled) return;
+    const editor = editorRef.current;
+    const selection = window.getSelection();
+    const captured = toolbarRangeRef.current;
+    toolbarRangeRef.current = null;
+    if (!editor || !selection) return;
+    if (captured && editor.contains(captured.commonAncestorContainer)) {
+      editor.focus({ preventScroll: true });
+      selection.removeAllRanges();
+      selection.addRange(captured);
+    } else if (!restoreSelection()) return;
+    if (!selection.rangeCount) return;
     const range = selection.getRangeAt(0);
     const runs = selectedRichTextRuns(editor, range);
     const anchor = selection.anchorNode;
@@ -481,7 +511,7 @@ function RichTextEditor({
     <div className={`sepsyg-rich-editor ${disabled ? "is-disabled" : ""}`}>
       <div className="sepsyg-rich-controls">
       <div className="sepsyg-rich-toolbar" aria-label="Εργαλεία μορφοποίησης">
-        <button type="button" title="Έντονα (Ctrl+B)" disabled={disabled} onMouseDown={(event) => {rememberSelection();event.preventDefault();}} aria-pressed={boldActive} className={boldActive ? "!border-[#008D8B] !bg-[#D5F1EC]" : ""} onClick={applyBold}><strong>B</strong></button>
+        <button type="button" title="Έντονα (Ctrl+B)" disabled={disabled} onPointerDown={captureBoldSelection} onMouseDown={(event) => {captureBoldSelection();event.preventDefault();}} aria-pressed={boldActive} className={boldActive ? "!border-[#008D8B] !bg-[#D5F1EC]" : ""} onClick={applyBold}><strong>B</strong></button>
         <button type="button" title="Υπογράμμιση" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => runCommand("underline")}><u>U</u></button>
         <button type="button" title="Μετατροπή του επιλεγμένου κειμένου σε κεφαλαία" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={uppercaseSelection}>ΑΑ</button>
         <span className="sepsyg-rich-toolbar-separator" />
@@ -526,6 +556,7 @@ function RichTextEditor({
           emitValue();
           rememberSelection();
         }}
+        onMouseDown={() => {toolbarRangeRef.current = null;}}
         onMouseUp={rememberSelection}
         onKeyUp={rememberSelection}
         onKeyDown={(event) => {
