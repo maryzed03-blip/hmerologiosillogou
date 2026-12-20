@@ -13,37 +13,85 @@ export function FeedbackCopy({event}:{event:string}){
  const [copied,setCopied]=useState(false);
  return <button type="button" className="rounded-lg border border-[#008D8B] px-3 py-2 text-sm font-semibold text-[#006B68]" onClick={async()=>{try{await navigator.clipboard.writeText(feedbackUrl(event));setCopied(true);}catch{window.prompt("Αντέγραψε τον σύνδεσμο feedback",feedbackUrl(event));}}}>{copied?"✓ Αντιγράφηκε":"Αντιγραφή συνδέσμου feedback"}</button>;
 }
-function Quote({item,compact=false}:{item:Item;compact?:boolean}){return <blockquote className="m-0 min-w-0 rounded-2xl border border-[#174B49]/10 bg-white p-5 shadow-sm sm:p-7"><span aria-hidden="true" className="block font-serif text-5xl leading-none text-[#008D8B]">“</span><p className={`whitespace-pre-wrap break-words text-base leading-7 text-slate-700 ${compact?"line-clamp-5":""}`}>{item.comment}</p><footer className="mt-4 border-t border-[#174B49]/10 pt-3 text-sm font-bold text-[#174B49]">{item.name}</footer></blockquote>;}
+function Quote({item,compact=false}:{item:Item;compact?:boolean}){
+ return <blockquote className={`m-0 flex min-w-0 flex-col rounded-2xl border border-[#174B49]/10 bg-white p-5 shadow-sm ${compact?"h-full":"sm:p-6"}`}>
+ <span aria-hidden="true" className="block font-serif text-5xl leading-none text-[#008D8B]">“</span>
+ <p className={`whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 sm:text-base ${compact?"mb-4 line-clamp-5":"mb-4"}`}>{item.comment}</p>
+ <footer className="mt-auto border-t border-[#174B49]/10 pt-3 text-sm font-bold text-[#174B49]">{item.name}</footer>
+ </blockquote>;
+}
 function FeedbackCarousel({items,loading,error,retry,event,title,background,preview=false}:{items:Item[];loading:boolean;error:boolean;retry:()=>void;event:string;title:string;background?:string;preview?:boolean}){
- const [active,setActive]=useState(0);
- const dialog=useRef<HTMLDialogElement>(null),allButton=useRef<HTMLButtonElement>(null),touchStart=useRef<number|null>(null);
- const index=items.length?Math.min(active,items.length-1):0;
- const move=(direction:number)=>{if(items.length>1)setActive((index+direction+items.length)%items.length);};
+ const dialog=useRef<HTMLDialogElement>(null),allButton=useRef<HTMLButtonElement>(null),track=useRef<HTMLDivElement>(null);
+ const [overflow,setOverflow]=useState(false),[paused,setPaused]=useState(false),[hovered,setHovered]=useState(false),[focused,setFocused]=useState(false),[touching,setTouching]=useState(false),[reducedMotion,setReducedMotion]=useState(false);
+ const lastInteraction=useRef(0);
+ useEffect(()=>{
+   const media=window.matchMedia("(prefers-reduced-motion: reduce)");
+   const sync=()=>setReducedMotion(media.matches);
+   sync();media.addEventListener("change",sync);
+   return ()=>media.removeEventListener("change",sync);
+ },[]);
+ useEffect(()=>{
+   const el=track.current;
+   if(!el){setOverflow(false);return;}
+   const measure=()=>setOverflow(el.scrollWidth-el.clientWidth>3);
+   measure();
+   const observer=new ResizeObserver(measure);observer.observe(el);
+   if(el.firstElementChild)observer.observe(el.firstElementChild);
+   return ()=>observer.disconnect();
+ },[items.length,loading,error]);
+ useEffect(()=>{
+   if(!overflow||paused||hovered||focused||touching||reducedMotion)return;
+   const timer=window.setInterval(()=>{
+     const el=track.current;
+     if(!el||dialog.current?.open||document.hidden||Date.now()-lastInteraction.current<5500)return;
+     const max=el.scrollWidth-el.clientWidth;
+     const first=el.children[0] as HTMLElement|undefined;
+     const second=el.children[1] as HTMLElement|undefined;
+     if(max<=3||!first||!second)return;
+     const step=second.offsetLeft-first.offsetLeft;
+     if(step<=0)return;
+     if(el.scrollLeft>=max-3){el.scrollTo({left:0,behavior:"auto"});return;}
+     const next=Math.min(max,(Math.floor((el.scrollLeft+3)/step)+1)*step);
+     el.scrollTo({left:next,behavior:"smooth"});
+   },5500);
+   return ()=>window.clearInterval(timer);
+ },[overflow,paused,hovered,focused,touching,reducedMotion,items.length]);
+ const openAll=()=>{lastInteraction.current=Date.now();dialog.current?.showModal();};
  return <section id="testimonials" aria-label="Μαρτυρίες συμμετεχόντων" className="relative isolate mt-6 overflow-hidden rounded-[26px] bg-[#174B49] px-4 py-9 text-white sm:px-8 sm:py-12">
  {background&&<img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover" loading="lazy"/>}
  <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[#102e2d]/65"/>
- <div className="mx-auto max-w-3xl text-center">
+ <div className="mx-auto max-w-6xl text-center">
  <h2 className="font-serif text-3xl font-medium sm:text-4xl">Τι κρατούν οι συμμετέχοντες</h2>
  {loading?<p role="status" className="mt-6">Φόρτωση μαρτυριών…</p>:error?<button type="button" onClick={retry} className="mt-6 rounded-full bg-white px-5 py-3 text-sm font-semibold text-[#174B49]">Δεν φορτώθηκαν — επανάληψη</button>:items.length?
- <div className="mt-6" aria-roledescription="καρουζέλ" onTouchStart={e=>{touchStart.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{const x=touchStart.current;touchStart.current=null;if(x!==null&&e.changedTouches[0]){const dx=e.changedTouches[0].clientX-x;if(Math.abs(dx)>50)move(dx<0?1:-1);}}}>
- <div className="text-left" aria-live="polite" aria-atomic="true"><Quote item={items[index]} compact/></div>
- {items.length>1&&<div className="mt-4 flex items-center justify-center gap-4">
- <button type="button" aria-label="Προηγούμενη μαρτυρία" onClick={()=>move(-1)} className="grid h-11 w-11 place-items-center rounded-full border border-white/60 bg-black/20 text-xl hover:bg-black/40">‹</button>
- <span className="text-sm tabular-nums" aria-label={`Μαρτυρία ${index+1} από ${items.length}`}>{index+1} / {items.length}</span>
- <button type="button" aria-label="Επόμενη μαρτυρία" onClick={()=>move(1)} className="grid h-11 w-11 place-items-center rounded-full border border-white/60 bg-black/20 text-xl hover:bg-black/40">›</button>
- </div>}
+ <div className="mt-6">
+ <div ref={track} role="region" aria-label="Μαρτυρίες σε καρουζέλ" tabIndex={overflow?0:undefined}
+ onPointerEnter={e=>{if(e.pointerType==="mouse")setHovered(true);}}
+ onPointerLeave={e=>{if(e.pointerType==="mouse")setHovered(false);}}
+ onFocus={()=>setFocused(true)} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setFocused(false);}}
+ onTouchStart={()=>{setTouching(true);lastInteraction.current=Date.now();}} onTouchEnd={()=>{setTouching(false);lastInteraction.current=Date.now();}} onTouchCancel={()=>setTouching(false)}
+ onWheel={()=>{lastInteraction.current=Date.now();}}
+ className={`relative flex snap-x snap-mandatory items-stretch gap-3 overflow-x-auto pb-2 text-left outline-offset-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${items.length===1?"sm:justify-center":items.length===2?"lg:justify-center":""}`}>
+ {items.map(item=><div key={item.id} className="w-full min-w-0 shrink-0 snap-start sm:w-[calc(50%_-_0.375rem)] lg:w-[calc(33.333333%_-_0.5rem)]"><Quote item={item} compact/></div>)}
+ </div>
+ {overflow&&!reducedMotion&&<button type="button" aria-pressed={paused} className="mt-1 rounded px-2 py-1 text-[11px] text-white/90 underline underline-offset-2" onClick={()=>setPaused(v=>!v)}>{paused?"Συνέχιση κύλισης":"Παύση κύλισης"}</button>}
  </div>:<p className="mx-auto mt-6 max-w-lg rounded-2xl bg-white/95 p-5 text-[#174B49]">Δεν υπάρχουν ακόμη μαρτυρίες.</p>}
  <div className="mt-6 flex flex-wrap justify-center gap-3">
- {!preview&&items.length>0&&<button ref={allButton} type="button" onClick={()=>dialog.current?.showModal()} className="rounded-full bg-white px-5 py-3 text-sm font-bold text-[#174B49]">Δες τα όλα ({items.length})</button>}
+ {!preview&&items.length>0&&<button ref={allButton} type="button" onClick={openAll} className="rounded-full bg-white px-5 py-3 text-sm font-bold text-[#174B49]">Δες τα όλα ({items.length})</button>}
  {!preview&&<a href={feedbackUrl(event)} className="rounded-full border border-white/80 bg-black/20 px-5 py-3 text-sm font-bold text-white hover:bg-black/40">Μοιράσου την εμπειρία σου</a>}
  </div>
  </div>
- <dialog ref={dialog} onClose={()=>allButton.current?.focus()} onClick={e=>{if(e.target===e.currentTarget)e.currentTarget.close();}} aria-label="Όλες οι μαρτυρίες" className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto rounded-2xl border-0 bg-[#F7EFE8] p-0 text-[#174B49] shadow-2xl backdrop:bg-black/60">
- <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-[#174B49]/10 bg-white p-4 sm:p-6">
- <div><h2 className="font-serif text-2xl">Όλες οι μαρτυρίες ({items.length})</h2><p className="mt-1 text-sm text-slate-600">{title}</p></div>
- <button type="button" aria-label="Κλείσιμο μαρτυριών" onClick={()=>dialog.current?.close()} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#174B49]/20 text-xl">×</button>
+ <dialog ref={dialog} onClose={()=>{lastInteraction.current=Date.now();allButton.current?.focus();}} onClick={e=>{if(e.target===e.currentTarget)e.currentTarget.close();}} aria-label="Όλες οι μαρτυρίες" className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-5xl overflow-hidden rounded-2xl border-0 bg-[#174B49] p-0 text-white shadow-2xl backdrop:bg-black/60">
+ <div className="relative isolate flex max-h-[85dvh] flex-col overflow-hidden">
+ {background&&<img src={background} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover"/>}
+ <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[#102e2d]/65"/>
+ <div className="relative z-10 flex shrink-0 items-start justify-between gap-3 border-b border-white/20 p-4 sm:p-6">
+ <div><h2 className="font-serif text-2xl">Όλες οι μαρτυρίες ({items.length})</h2><p className="mt-1 text-sm text-white/90">{title}</p></div>
+ <button type="button" aria-label="Κλείσιμο μαρτυριών" onClick={()=>dialog.current?.close()} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-white/60 bg-black/20 text-xl">×</button>
  </div>
- <div className="grid gap-3 p-4 sm:p-6">{items.map(item=><Quote key={item.id} item={item}/>)}</div>
+ <div className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
+ <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">{items.map(item=><Quote key={item.id} item={item}/>)}</div>
+ </div>
+ </div>
  </dialog>
  </section>;
 }
