@@ -7,6 +7,7 @@ import {
   query,
   where,
   documentId,
+  getDocs,
   runTransaction,
   serverTimestamp,
   setDoc,
@@ -27,6 +28,10 @@ type Booking = {
   booking_date: string;
   therapist_name: string;
   therapist_role: string | null;
+  therapist_id?: string | null;
+  additional_coordinator_id?: string | null;
+  third_coordinator_id?: string | null;
+  fourth_coordinator_id?: string | null;
   therapist_email?: string | null;
   additional_coordinator_name: string | null;
   additional_coordinator_role: string | null;
@@ -644,6 +649,10 @@ function bookingFromSnapshot(snapshot: QueryDocumentSnapshot<DocumentData>): Boo
   return {
     id: snapshot.id,
     booking_date: String(data.booking_date ?? snapshot.id),
+    therapist_id: typeof data.therapist_id === "string" ? data.therapist_id : null,
+    additional_coordinator_id: typeof data.additional_coordinator_id === "string" ? data.additional_coordinator_id : null,
+    third_coordinator_id: typeof data.third_coordinator_id === "string" ? data.third_coordinator_id : null,
+    fourth_coordinator_id: typeof data.fourth_coordinator_id === "string" ? data.fourth_coordinator_id : null,
     therapist_name: String(data.therapist_name ?? ""),
     therapist_role:
       typeof data.therapist_role === "string" && data.therapist_role.trim()
@@ -828,61 +837,64 @@ function bookingOwnedByMember(booking: Booking, memberName: string) {
   ].some((person) => normalizeTherapistName(person) === target);
 }
 
-function findTherapistByName(
-  name: string | null | undefined,
-  therapists: TherapistDirectoryItem[],
-) {
-  const target = normalizeTherapistName(name);
+function directoryNameKey(value: string | null | undefined) {
+  return normalizeTherapistName(value).replace(/ς/g, "σ").split(" ").sort().join(" ");
+}
+
+function findTherapistByName(name: string | null | undefined, therapists: TherapistDirectoryItem[], id?: string | null) {
+  if (id) return therapists.find(t => t.id === id) ?? null;
+  const target = directoryNameKey(name);
   if (!target) return null;
-
-  return therapists.find(
-    (therapist) => normalizeTherapistName(therapist.name) === target,
-  ) ?? null;
+  const matches = therapists.filter(t => directoryNameKey(t.name) === target);
+  return matches.length === 1 ? matches[0] : null;
 }
 
-function coordinatorPhotoFor(
-  name: string | null | undefined,
-  therapists: TherapistDirectoryItem[],
-  fallback?: string | null,
-) {
-  return findTherapistByName(name, therapists)?.photo || fallback || null;
+function coordinatorPhotoFor(name: string | null | undefined, therapists: TherapistDirectoryItem[], fallback?: string | null, id?: string | null) {
+  return findTherapistByName(name, therapists, id)?.photo || fallback || null;
 }
 
-async function loadTherapistDirectory(): Promise<TherapistDirectoryItem[]> {
-  const url =
-    "https://firestore.googleapis.com/v1/projects/syllogos-map/databases/(default)/documents/therapists?pageSize=500";
-
+async function loadTherapistDirectory(strict = false): Promise<TherapistDirectoryItem[]> {
   try {
-    const response = await fetch(url);
-    if (!response.ok) return [];
-
-    const payload = await response.json();
-    const documents = Array.isArray(payload.documents) ? payload.documents : [];
-
-    return documents
-      .map((document: any) => {
-        const fields = document.fields ?? {};
-
-        function stringField(name: string) {
-          const field = fields[name];
-          return field && typeof field.stringValue === "string"
-            ? field.stringValue
-            : null;
-        }
-
-        return {
-          id: String(document.name ?? "").split("/").pop() ?? "",
-          name: stringField("name") ?? "",
-          photo: stringField("photo"),
-          city: stringField("city"),
-          profession: stringField("profession") ?? stringField("role"),
-          email: stringField("email"),
-        };
-      })
-      .filter((item: TherapistDirectoryItem) => Boolean(item.name));
-  } catch {
+    const ref = collection(associationDb, "therapists");
+    const snapshot = await getDocs(ref).catch(async () => {
+      await ensureAssociationAnonymousUser();
+      return getDocs(ref);
+    });
+    return snapshot.docs.map(document => {
+      const fields = document.data();
+      const field = (key: string) => typeof fields[key] === "string" ? fields[key].trim() : null;
+      return {id: document.id, name: field("name") || "", photo: field("photo"), city: field("city") || field("area") || field("prefecture"), profession: field("profession") || field("role"), email: field("email")};
+    }).filter(t => Boolean(t.name)).sort((a,b) => a.name.localeCompare(b.name, "el"));
+  } catch (error) {
+    console.warn("Therapist directory unavailable", error);
+    if (strict) throw error;
     return [];
   }
+}
+
+function TherapistPicker({id, value, onChange, onPick, therapists, loading, failed, retry, required = false}: {
+  id: string; value: string; onChange: (value: string) => void; onPick: (item: TherapistDirectoryItem) => void;
+  therapists: TherapistDirectoryItem[]; loading: boolean; failed: boolean; retry: () => void; required?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
+  const terms = normalizeTherapistName(value).replace(/ς/g,"σ").split(" ").filter(Boolean);
+  const matches = all ? therapists : therapists.filter(t => terms.every(term => normalizeTherapistName(t.name).replace(/ς/g,"σ").includes(term)));
+  return <div onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
+    <div className="flex gap-2">
+      <input id={id} type="text" value={value} required={required} autoComplete="off" placeholder="Αναζήτηση ή ονοματεπώνυμο" onFocus={() => {setAll(false);setOpen(true);}} onChange={event => {onChange(event.target.value);setAll(false);setOpen(true);}} onKeyDown={event => {if(event.key === "Escape") setOpen(false);}} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm" />
+      <button type="button" aria-expanded={open} onClick={() => {setAll(true);setOpen(!open || !all);}} className="shrink-0 rounded-lg border border-emerald-300 px-3 text-sm text-emerald-800">Λίστα ▾</button>
+    </div>
+    {loading && <p className="mt-2 text-xs text-slate-500">Φόρτωση μητρώου…</p>}
+    {failed && <p className="mt-2 text-xs text-red-700">Δεν φορτώθηκε το μητρώο. <button type="button" onClick={retry} className="underline">Επανάληψη</button></p>}
+    {open && !loading && !failed && <div className="mt-1 max-h-64 overflow-y-auto rounded-lg border border-slate-200 bg-white" aria-label="Προτάσεις θεραπευτών">
+      {matches.map(t => <button key={t.id} type="button" onClick={() => {onPick(t);setOpen(false);}} className="flex w-full items-center gap-3 border-b border-slate-100 p-3 text-left hover:bg-emerald-50">
+        {t.photo && <img src={t.photo} alt="" className="h-9 w-9 rounded-full object-cover" />}
+        <span><strong className="block text-sm">{t.name}</strong><span className="text-xs text-slate-500">{[t.profession,t.city].filter(Boolean).join(" · ")}</span></span>
+      </button>)}
+      {!matches.length && <p className="p-3 text-xs text-slate-500">Δεν βρέθηκε θεραπευτής. Μπορείς να καταχωρίσεις εξωτερικό εισηγητή.</p>}
+    </div>}
+  </div>;
 }
 
 function coordinatorsLabel(booking: Booking) {
@@ -2909,6 +2921,7 @@ function ActivityCard({
     booking.therapist_name,
     therapistDirectory,
     booking.coordinator_photo_url,
+    booking.therapist_id,
   );
   return (
     <article className={`sepsyg-event-card ${activityCategoryClass(booking)}`}>
@@ -3152,19 +3165,14 @@ function PublicEventsApp() {
   const upcomingBookings = useMemo(
     () => publicSeriesCards
       .filter(isActiveSeries)
-      .sort((a, b) => a.booking_date.localeCompare(b.booking_date)),
+      .sort((a, b) => b.booking_date.localeCompare(a.booking_date)),
     [publicSeriesCards, today],
   );
 
-  const allCards = useMemo(() => {
-    const upcoming = publicSeriesCards
-      .filter(isActiveSeries)
-      .sort((a, b) => a.booking_date.localeCompare(b.booking_date));
-    const past = publicSeriesCards
-      .filter((booking) => !isActiveSeries(booking))
-      .sort((a, b) => b.booking_date.localeCompare(a.booking_date));
-    return [...upcoming, ...past];
-  }, [publicSeriesCards, today]);
+  const allCards = useMemo(
+    () => [...publicSeriesCards].sort((a, b) => b.booking_date.localeCompare(a.booking_date)),
+    [publicSeriesCards, today],
+  );
 
   const month = MONTHS.find((item) => item.key === activeMonth) ?? MONTHS[0];
   const calendarCells = useMemo(() => {
@@ -3675,10 +3683,10 @@ function PublicBookingDetails({
   seriesMeetings?: Booking[];
 }) {
   const isCompleted = isBookingCompleted(booking);
-  const mainTherapist = findTherapistByName(booking.therapist_name, therapistDirectory);
-  const additionalTherapist = findTherapistByName(booking.additional_coordinator_name, therapistDirectory);
-  const thirdTherapist = findTherapistByName(booking.third_coordinator_name, therapistDirectory);
-  const fourthTherapist = findTherapistByName(booking.fourth_coordinator_name, therapistDirectory);
+  const mainTherapist = findTherapistByName(booking.therapist_name, therapistDirectory, booking.therapist_id);
+  const additionalTherapist = findTherapistByName(booking.additional_coordinator_name, therapistDirectory, booking.additional_coordinator_id);
+  const thirdTherapist = findTherapistByName(booking.third_coordinator_name, therapistDirectory, booking.third_coordinator_id);
+  const fourthTherapist = findTherapistByName(booking.fourth_coordinator_name, therapistDirectory, booking.fourth_coordinator_id);
   const mainCoordinatorPhoto = mainTherapist?.photo || booking.coordinator_photo_url;
   const additionalCoordinatorPhoto =
     additionalTherapist?.photo || booking.additional_coordinator_photo_url;
@@ -5931,14 +5939,18 @@ function BookingForm({
 }) {
   const source = existing || template;
   const [name, setName] = useState(source?.therapist_name ?? getPortalName());
+  const [nameProfileId, setNameProfileId] = useState<string | null>(source?.therapist_id ?? null);
   const [coordinatorRole, setCoordinatorRole] = useState(source?.therapist_role ?? "");
   const [additionalCoordinator, setAdditionalCoordinator] = useState(source?.additional_coordinator_name ?? "");
+  const [additionalCoordinatorProfileId, setAdditionalCoordinatorProfileId] = useState<string | null>(source?.additional_coordinator_id ?? null);
   const [additionalCoordinatorRole, setAdditionalCoordinatorRole] = useState(source?.additional_coordinator_role ?? "");
   const [hasAdditionalCoordinator, setHasAdditionalCoordinator] = useState(Boolean(source?.additional_coordinator_name));
   const [thirdCoordinator, setThirdCoordinator] = useState(source?.third_coordinator_name ?? "");
+  const [thirdCoordinatorProfileId, setThirdCoordinatorProfileId] = useState<string | null>(source?.third_coordinator_id ?? null);
   const [thirdCoordinatorRole, setThirdCoordinatorRole] = useState(source?.third_coordinator_role ?? "");
   const [hasThirdCoordinator, setHasThirdCoordinator] = useState(Boolean(source?.third_coordinator_name));
   const [fourthCoordinator, setFourthCoordinator] = useState(source?.fourth_coordinator_name ?? "");
+  const [fourthCoordinatorProfileId, setFourthCoordinatorProfileId] = useState<string | null>(source?.fourth_coordinator_id ?? null);
   const [fourthCoordinatorRole, setFourthCoordinatorRole] = useState(source?.fourth_coordinator_role ?? "");
   const [hasFourthCoordinator, setHasFourthCoordinator] = useState(Boolean(source?.fourth_coordinator_name));
   const [time, setTime] = useState(template ? "" : source?.action_time ?? "");
@@ -5995,19 +6007,29 @@ function BookingForm({
   }
   const [formTherapists, setFormTherapists] = useState<TherapistDirectoryItem[]>([]);
 
+  const [directoryLoading, setDirectoryLoading] = useState(true);
+  const [directoryFailed, setDirectoryFailed] = useState(false);
+  const [directoryAttempt, setDirectoryAttempt] = useState(0);
+  const refreshDirectory = () => setDirectoryAttempt(n => n + 1);
   useEffect(() => {
-    void loadTherapistDirectory().then(setFormTherapists);
-  }, []);
+    let cancelled = false;
+    setDirectoryLoading(true); setDirectoryFailed(false);
+    void loadTherapistDirectory(true).then(items => {if (!cancelled) setFormTherapists(items);}).catch(() => {if (!cancelled) setDirectoryFailed(true);}).finally(() => {if (!cancelled) setDirectoryLoading(false);});
+    return () => {cancelled = true;};
+  }, [directoryAttempt]);
 
-  const matchedFormTherapist = useMemo(() => findTherapistByName(name, formTherapists), [name, formTherapists]);
-  const coordinatorEmail = source?.therapist_email || matchedFormTherapist?.email || null;
+  const nameProfile = findTherapistByName(name, formTherapists, nameProfileId);
+  const additionalCoordinatorProfile = findTherapistByName(additionalCoordinator, formTherapists, additionalCoordinatorProfileId);
+  const thirdCoordinatorProfile = findTherapistByName(thirdCoordinator, formTherapists, thirdCoordinatorProfileId);
+  const fourthCoordinatorProfile = findTherapistByName(fourthCoordinator, formTherapists, fourthCoordinatorProfileId);
+  const coordinatorEmail = nameProfile?.email || (directoryNameKey(name) === directoryNameKey(source?.therapist_name) ? source?.therapist_email : null) || null;
 
   const previewCoverUrl = usePreviewFileUrl(coverImageFile, imageUrl.trim() || source?.image_url);
   const previewDetailUrl = usePreviewFileUrl(detailImageFile, source?.detail_image_url);
-  const previewCoordinatorPhoto = usePreviewFileUrl(coordinatorPhotoFile, source?.coordinator_photo_url);
-  const previewAdditionalPhoto = usePreviewFileUrl(additionalCoordinatorPhotoFile, source?.additional_coordinator_photo_url);
-  const previewThirdPhoto = usePreviewFileUrl(thirdCoordinatorPhotoFile, source?.third_coordinator_photo_url);
-  const previewFourthPhoto = usePreviewFileUrl(fourthCoordinatorPhotoFile, source?.fourth_coordinator_photo_url);
+  const previewCoordinatorPhoto = usePreviewFileUrl(coordinatorPhotoFile, (directoryNameKey(name) === directoryNameKey(source?.therapist_name) ? source?.coordinator_photo_url : null));
+  const previewAdditionalPhoto = usePreviewFileUrl(additionalCoordinatorPhotoFile, (directoryNameKey(additionalCoordinator) === directoryNameKey(source?.additional_coordinator_name) ? source?.additional_coordinator_photo_url : null));
+  const previewThirdPhoto = usePreviewFileUrl(thirdCoordinatorPhotoFile, (directoryNameKey(thirdCoordinator) === directoryNameKey(source?.third_coordinator_name) ? source?.third_coordinator_photo_url : null));
+  const previewFourthPhoto = usePreviewFileUrl(fourthCoordinatorPhotoFile, (directoryNameKey(fourthCoordinator) === directoryNameKey(source?.fourth_coordinator_name) ? source?.fourth_coordinator_photo_url : null));
 
   const bookingDraftKey = useMemo(
     () => `sepsyg-draft-booking-v1:${date}:${existing?.id ? "edit" : template ? `series:${template.series_id}` : "new"}`,
@@ -6018,15 +6040,15 @@ function BookingForm({
   const [bookingDraftRestored, setBookingDraftRestored] = useState(false);
 
   const bookingDraftPayload = {
-    name,
+    name, nameProfileId,
     coordinatorRole,
-    additionalCoordinator,
+    additionalCoordinator, additionalCoordinatorProfileId,
     additionalCoordinatorRole,
     hasAdditionalCoordinator,
-    thirdCoordinator,
+    thirdCoordinator, thirdCoordinatorProfileId,
     thirdCoordinatorRole,
     hasThirdCoordinator,
-    fourthCoordinator,
+    fourthCoordinator, fourthCoordinatorProfileId,
     fourthCoordinatorRole,
     hasFourthCoordinator,
     time,
@@ -6065,14 +6087,18 @@ function BookingForm({
     const draft = readLocalDraftValue<Record<string, unknown>>(bookingDraftKey);
     if (draft) {
       if (typeof draft.name === "string") setName(draft.name);
+      setNameProfileId(typeof draft.nameProfileId === "string" ? draft.nameProfileId : null);
       if (typeof draft.coordinatorRole === "string") setCoordinatorRole(draft.coordinatorRole);
       if (typeof draft.additionalCoordinator === "string") setAdditionalCoordinator(draft.additionalCoordinator);
+      setAdditionalCoordinatorProfileId(typeof draft.additionalCoordinatorProfileId === "string" ? draft.additionalCoordinatorProfileId : null);
       if (typeof draft.additionalCoordinatorRole === "string") setAdditionalCoordinatorRole(draft.additionalCoordinatorRole);
       if (typeof draft.hasAdditionalCoordinator === "boolean") setHasAdditionalCoordinator(draft.hasAdditionalCoordinator);
       if (typeof draft.thirdCoordinator === "string") setThirdCoordinator(draft.thirdCoordinator);
+      setThirdCoordinatorProfileId(typeof draft.thirdCoordinatorProfileId === "string" ? draft.thirdCoordinatorProfileId : null);
       if (typeof draft.thirdCoordinatorRole === "string") setThirdCoordinatorRole(draft.thirdCoordinatorRole);
       if (typeof draft.hasThirdCoordinator === "boolean") setHasThirdCoordinator(draft.hasThirdCoordinator);
       if (typeof draft.fourthCoordinator === "string") setFourthCoordinator(draft.fourthCoordinator);
+      setFourthCoordinatorProfileId(typeof draft.fourthCoordinatorProfileId === "string" ? draft.fourthCoordinatorProfileId : null);
       if (typeof draft.fourthCoordinatorRole === "string") setFourthCoordinatorRole(draft.fourthCoordinatorRole);
       if (typeof draft.hasFourthCoordinator === "boolean") setHasFourthCoordinator(draft.hasFourthCoordinator);
       if (typeof draft.time === "string") setTime(draft.time);
@@ -6150,15 +6176,19 @@ function BookingForm({
     series_frequency: seriesFrequency,
     series_total: seriesTotal,
     series_session: seriesSession,
+    therapist_id: nameProfile?.id || nameProfileId || null,
     therapist_name: name.trim(),
-    therapist_role: coordinatorRole.trim() || null,
+    therapist_role: coordinatorRole.trim() || nameProfile?.profession || null,
     therapist_email: coordinatorEmail,
+    additional_coordinator_id: hasAdditionalCoordinator ? (additionalCoordinatorProfile?.id || additionalCoordinatorProfileId || null) : null,
     additional_coordinator_name: hasAdditionalCoordinator ? additionalCoordinator.trim() || null : null,
-    additional_coordinator_role: hasAdditionalCoordinator ? additionalCoordinatorRole.trim() || null : null,
+    additional_coordinator_role: hasAdditionalCoordinator ? additionalCoordinatorRole.trim() || additionalCoordinatorProfile?.profession || null : null,
+    third_coordinator_id: hasThirdCoordinator ? (thirdCoordinatorProfile?.id || thirdCoordinatorProfileId || null) : null,
     third_coordinator_name: hasThirdCoordinator ? thirdCoordinator.trim() || null : null,
-    third_coordinator_role: hasThirdCoordinator ? thirdCoordinatorRole.trim() || null : null,
+    third_coordinator_role: hasThirdCoordinator ? thirdCoordinatorRole.trim() || thirdCoordinatorProfile?.profession || null : null,
+    fourth_coordinator_id: hasFourthCoordinator ? (fourthCoordinatorProfile?.id || fourthCoordinatorProfileId || null) : null,
     fourth_coordinator_name: hasFourthCoordinator ? fourthCoordinator.trim() || null : null,
-    fourth_coordinator_role: hasFourthCoordinator ? fourthCoordinatorRole.trim() || null : null,
+    fourth_coordinator_role: hasFourthCoordinator ? fourthCoordinatorRole.trim() || fourthCoordinatorProfile?.profession || null : null,
     coordinator_photo_url: previewCoordinatorPhoto || null,
     additional_coordinator_photo_url: hasAdditionalCoordinator ? previewAdditionalPhoto || null : null,
     third_coordinator_photo_url: hasThirdCoordinator ? previewThirdPhoto || null : null,
@@ -6304,25 +6334,29 @@ function BookingForm({
         series_frequency: seriesFrequency,
         series_total: seriesFrequency === "once" ? 1 : seriesTotal,
         series_session: seriesFrequency === "once" ? 1 : seriesSession,
+        therapist_id: nameProfile?.id || nameProfileId || null,
         therapist_name: name.trim(),
-        therapist_role: coordinatorRole.trim() || null,
+        therapist_role: coordinatorRole.trim() || nameProfile?.profession || null,
         therapist_email: coordinatorEmail,
+        additional_coordinator_id: hasAdditionalCoordinator ? (additionalCoordinatorProfile?.id || additionalCoordinatorProfileId || null) : null,
         additional_coordinator_name: hasAdditionalCoordinator ? additionalCoordinator.trim() || null : null,
-        additional_coordinator_role: hasAdditionalCoordinator ? additionalCoordinatorRole.trim() || null : null,
+        additional_coordinator_role: hasAdditionalCoordinator ? additionalCoordinatorRole.trim() || additionalCoordinatorProfile?.profession || null : null,
+        third_coordinator_id: hasThirdCoordinator ? (thirdCoordinatorProfile?.id || thirdCoordinatorProfileId || null) : null,
         third_coordinator_name: hasThirdCoordinator ? thirdCoordinator.trim() || null : null,
-        third_coordinator_role: hasThirdCoordinator ? thirdCoordinatorRole.trim() || null : null,
+        third_coordinator_role: hasThirdCoordinator ? thirdCoordinatorRole.trim() || thirdCoordinatorProfile?.profession || null : null,
+        fourth_coordinator_id: hasFourthCoordinator ? (fourthCoordinatorProfile?.id || fourthCoordinatorProfileId || null) : null,
         fourth_coordinator_name: hasFourthCoordinator ? fourthCoordinator.trim() || null : null,
-        fourth_coordinator_role: hasFourthCoordinator ? fourthCoordinatorRole.trim() || null : null,
+        fourth_coordinator_role: hasFourthCoordinator ? fourthCoordinatorRole.trim() || fourthCoordinatorProfile?.profession || null : null,
         coordinator_photo_url:
-          uploadedCoordinatorPhoto || source?.coordinator_photo_url || null,
+          uploadedCoordinatorPhoto || (directoryNameKey(name) === directoryNameKey(source?.therapist_name) ? source?.coordinator_photo_url : null) || null,
         additional_coordinator_photo_url: hasAdditionalCoordinator
-          ? uploadedAdditionalCoordinatorPhoto || source?.additional_coordinator_photo_url || null
+          ? uploadedAdditionalCoordinatorPhoto || (directoryNameKey(additionalCoordinator) === directoryNameKey(source?.additional_coordinator_name) ? source?.additional_coordinator_photo_url : null) || null
           : null,
         third_coordinator_photo_url: hasThirdCoordinator
-          ? uploadedThirdCoordinatorPhoto || source?.third_coordinator_photo_url || null
+          ? uploadedThirdCoordinatorPhoto || (directoryNameKey(thirdCoordinator) === directoryNameKey(source?.third_coordinator_name) ? source?.third_coordinator_photo_url : null) || null
           : null,
         fourth_coordinator_photo_url: hasFourthCoordinator
-          ? uploadedFourthCoordinatorPhoto || source?.fourth_coordinator_photo_url || null
+          ? uploadedFourthCoordinatorPhoto || (directoryNameKey(fourthCoordinator) === directoryNameKey(source?.fourth_coordinator_name) ? source?.fourth_coordinator_photo_url : null) || null
           : null,
         action_time: laterTime ? null : time.trim() || null,
         topic: laterTopic ? null : topic.trim() || null,
@@ -6637,15 +6671,7 @@ function BookingForm({
           <label className="mb-1.5 block text-sm font-medium" htmlFor="name">
             Βασικός συντονιστής / θεραπευτής <span className="text-red-600">*</span>
           </label>
-          <input
-            id="name"
-            type="text"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            required
-            placeholder="Ονοματεπώνυμο"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
-          />
+          <TherapistPicker id="name" value={name} onChange={value => {setName(value); setNameProfileId(null);}} onPick={item => {setName(item.name); setNameProfileId(item.id); setCoordinatorRole(item.profession || "");}} therapists={formTherapists} loading={directoryLoading} failed={directoryFailed} retry={refreshDirectory} required />
         </div>
         <div>
           <label className="mb-1.5 block text-sm font-medium" htmlFor="coordinator-role">
@@ -6686,15 +6712,15 @@ function BookingForm({
                 const checked = event.target.checked;
                 setHasAdditionalCoordinator(checked);
                 if (!checked) {
-                  setAdditionalCoordinator("");
+                  setAdditionalCoordinator(""); setAdditionalCoordinatorProfileId(null);
                   setAdditionalCoordinatorRole("");
                   setAdditionalCoordinatorPhotoFile(null);
                   setHasThirdCoordinator(false);
-                  setThirdCoordinator("");
+                  setThirdCoordinator(""); setThirdCoordinatorProfileId(null);
                   setThirdCoordinatorRole("");
                   setThirdCoordinatorPhotoFile(null);
                   setHasFourthCoordinator(false);
-                  setFourthCoordinator("");
+                  setFourthCoordinator(""); setFourthCoordinatorProfileId(null);
                   setFourthCoordinatorRole("");
                   setFourthCoordinatorPhotoFile(null);
                 }
@@ -6708,14 +6734,7 @@ function BookingForm({
             <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
               <div>
                 <label className="mb-1.5 block text-sm font-medium" htmlFor="additional-coordinator">Όνομα 2ου συντονιστή</label>
-                <input
-                  id="additional-coordinator"
-                  type="text"
-                  value={additionalCoordinator}
-                  onChange={(event) => setAdditionalCoordinator(event.target.value)}
-                  placeholder="Ονοματεπώνυμο"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
-                />
+                <TherapistPicker id="additional-coordinator" value={additionalCoordinator} onChange={value => {setAdditionalCoordinator(value); setAdditionalCoordinatorProfileId(null);}} onPick={item => {setAdditionalCoordinator(item.name); setAdditionalCoordinatorProfileId(item.id); setAdditionalCoordinatorRole(item.profession || "");}} therapists={formTherapists} loading={directoryLoading} failed={directoryFailed} retry={refreshDirectory} />
               </div>
               <div>
                 <label className="mb-1.5 block text-sm font-medium" htmlFor="additional-coordinator-role">Ιδιότητα / επάγγελμα 2ου συντονιστή</label>
@@ -6749,11 +6768,11 @@ function BookingForm({
                       const checked = event.target.checked;
                       setHasThirdCoordinator(checked);
                       if (!checked) {
-                        setThirdCoordinator("");
+                        setThirdCoordinator(""); setThirdCoordinatorProfileId(null);
                         setThirdCoordinatorRole("");
                         setThirdCoordinatorPhotoFile(null);
                         setHasFourthCoordinator(false);
-                        setFourthCoordinator("");
+                        setFourthCoordinator(""); setFourthCoordinatorProfileId(null);
                         setFourthCoordinatorRole("");
                         setFourthCoordinatorPhotoFile(null);
                       }
@@ -6767,7 +6786,7 @@ function BookingForm({
                   <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
                     <div>
                       <label className="mb-1.5 block text-sm font-medium" htmlFor="third-coordinator">Όνομα 3ου συντονιστή</label>
-                      <input id="third-coordinator" type="text" value={thirdCoordinator} onChange={(event) => setThirdCoordinator(event.target.value)} placeholder="Ονοματεπώνυμο" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none" />
+                      <TherapistPicker id="third-coordinator" value={thirdCoordinator} onChange={value => {setThirdCoordinator(value); setThirdCoordinatorProfileId(null);}} onPick={item => {setThirdCoordinator(item.name); setThirdCoordinatorProfileId(item.id); setThirdCoordinatorRole(item.profession || "");}} therapists={formTherapists} loading={directoryLoading} failed={directoryFailed} retry={refreshDirectory} />
                     </div>
                     <div>
                       <label className="mb-1.5 block text-sm font-medium" htmlFor="third-coordinator-role">Ιδιότητα / επάγγελμα 3ου συντονιστή</label>
@@ -6787,7 +6806,7 @@ function BookingForm({
                             const checked = event.target.checked;
                             setHasFourthCoordinator(checked);
                             if (!checked) {
-                              setFourthCoordinator("");
+                              setFourthCoordinator(""); setFourthCoordinatorProfileId(null);
                               setFourthCoordinatorRole("");
                               setFourthCoordinatorPhotoFile(null);
                             }
@@ -6801,7 +6820,7 @@ function BookingForm({
                         <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
                           <div>
                             <label className="mb-1.5 block text-sm font-medium" htmlFor="fourth-coordinator">Όνομα 4ου συντονιστή</label>
-                            <input id="fourth-coordinator" type="text" value={fourthCoordinator} onChange={(event) => setFourthCoordinator(event.target.value)} placeholder="Ονοματεπώνυμο" className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-emerald-500 focus:outline-none" />
+                            <TherapistPicker id="fourth-coordinator" value={fourthCoordinator} onChange={value => {setFourthCoordinator(value); setFourthCoordinatorProfileId(null);}} onPick={item => {setFourthCoordinator(item.name); setFourthCoordinatorProfileId(item.id); setFourthCoordinatorRole(item.profession || "");}} therapists={formTherapists} loading={directoryLoading} failed={directoryFailed} retry={refreshDirectory} />
                           </div>
                           <div>
                             <label className="mb-1.5 block text-sm font-medium" htmlFor="fourth-coordinator-role">Ιδιότητα / επάγγελμα 4ου συντονιστή</label>
