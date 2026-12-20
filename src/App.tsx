@@ -206,8 +206,8 @@ const RICH_FONT_SIZE_MAP: Record<string, string> = {
   "7": "2rem",
 };
 
-function sanitizeRichHtml(value: string) {
-  const prepared = looksLikeHtml(value) ? value : plainTextToRichHtml(value);
+function sanitizeRichHtml(value: string, htmlInput = false) {
+  const prepared = htmlInput || looksLikeHtml(value) ? value : plainTextToRichHtml(value);
   if (!prepared.trim()) return "";
   if (typeof DOMParser === "undefined") return prepared;
 
@@ -228,29 +228,23 @@ function sanitizeRichHtml(value: string) {
     if (!allowed.has(tag)) return children;
     if (tag === "BR") return "<br>";
 
-    if (tag === "FONT") {
-      const color = element.getAttribute("color") ?? "";
-      const size = element.getAttribute("size") ?? "";
-      const styles: string[] = [];
-      if (color && isSafeTextColor(color)) styles.push(`color:${escapeRichText(color)}`);
-      if (size && RICH_FONT_SIZE_MAP[size]) styles.push(`font-size:${RICH_FONT_SIZE_MAP[size]}`);
-      return styles.length ? `<span style="${styles.join(";")}">${children}</span>` : children;
-    }
-
-    if (tag === "SPAN") {
-      const color = element.style.color;
-      const fontSize = element.style.fontSize;
-      const styles: string[] = [];
-      if (color && isSafeTextColor(color)) styles.push(`color:${escapeRichText(color)}`);
-      if (fontSize && isSafeFontSize(fontSize)) styles.push(`font-size:${escapeRichText(fontSize)}`);
-      return styles.length ? `<span style="${styles.join(";")}">${children}</span>` : `<span>${children}</span>`;
-    }
-
-    const safeTag = tag.toLowerCase();
-    return `<${safeTag}>${children}</${safeTag}>`;
+    const styles: string[] = [];
+    const color = element.style.color || (tag === "FONT" ? element.getAttribute("color") ?? "" : "");
+    const fontSize = element.style.fontSize || (tag === "FONT" ? RICH_FONT_SIZE_MAP[element.getAttribute("size") ?? ""] : "");
+    const weight = element.style.fontWeight.toLowerCase();
+    if (color && isSafeTextColor(color)) styles.push(`color:${escapeRichText(color)}`);
+    if (fontSize && isSafeFontSize(fontSize)) styles.push(`font-size:${escapeRichText(fontSize)}`);
+    if (weight === "bold" || weight === "bolder") styles.push("font-weight:700");
+    else if (weight === "normal" || weight === "lighter") styles.push("font-weight:400");
+    else if (/^[1-9]00$/.test(weight)) styles.push(`font-weight:${weight}`);
+    const decoration = element.style.textDecorationLine || element.style.textDecoration;
+    if (decoration === "underline" || decoration === "none") styles.push(`text-decoration:${decoration}`);
+    const safeTag = tag === "FONT" ? "span" : tag.toLowerCase();
+    return `<${safeTag}${styles.length ? ` style="${styles.join(";")}"` : ""}>${children}</${safeTag}>`;
   }
 
-  return Array.from(root.childNodes).map(cleanNode).join("");
+  const result = Array.from(root.childNodes).map(cleanNode).join("");
+  return result && !looksLikeHtml(result) ? `<span>${result}</span>` : result;
 }
 
 function richTextForDisplay(value: string | null | undefined) {
@@ -285,6 +279,10 @@ function RichTextEditor({
 }) {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const selectionRef = useRef<Range | null>(null);
+  const lastEmitted = useRef<string | null>(null);
+  const pendingSize = useRef<number | null>(null);
+  const [fontSize, setFontSize] = useState(15);
+  const [boldActive, setBoldActive] = useState(false);
 
   function rememberSelection() {
     const editor = editorRef.current;
@@ -293,36 +291,68 @@ function RichTextEditor({
     const range = selection.getRangeAt(0);
     if (!editor.contains(range.commonAncestorContainer)) return;
     selectionRef.current = range.cloneRange();
+    const anchor = selection.anchorNode;
+    const element = anchor?.nodeType === Node.ELEMENT_NODE ? anchor as HTMLElement : anchor?.parentElement;
+    if (element && editor.contains(element)) {
+      const px = Math.round(parseFloat(getComputedStyle(element).fontSize));
+      if (Number.isFinite(px)) setFontSize(Math.max(10, Math.min(48, px)));
+    }
+    setBoldActive(document.queryCommandState("bold"));
   }
 
   function restoreSelection() {
     const editor = editorRef.current;
-    const saved = selectionRef.current;
     const selection = window.getSelection();
-    if (!editor || !saved || !selection) return;
+    if (!editor || !selection) return false;
+    const saved = selectionRef.current;
+    if (document.activeElement === editor && selection.rangeCount > 0 && editor.contains(selection.getRangeAt(0).commonAncestorContainer)) return true;
     editor.focus({ preventScroll: true });
+    const range = saved && editor.contains(saved.commonAncestorContainer) ? saved : document.createRange();
+    if (range !== saved) {
+      range.selectNodeContents(editor);
+      range.collapse(false);
+    }
     selection.removeAllRanges();
-    selection.addRange(saved);
+    selection.addRange(range);
+    return true;
   }
 
   useEffect(() => {
     const editor = editorRef.current;
-    if (!editor || document.activeElement === editor) return;
+    if (!editor || value === lastEmitted.current) return;
+    lastEmitted.current = null;
     const nextHtml = richTextForDisplay(value);
-    if (editor.innerHTML !== nextHtml) editor.innerHTML = nextHtml;
+    if (sanitizeRichHtml(editor.innerHTML, true) !== nextHtml) {
+      editor.innerHTML = nextHtml;
+      selectionRef.current = null;
+      pendingSize.current = null;
+    }
   }, [value, disabled]);
+
+  // The native editing command uses legacy size 7 as a temporary marker.
+  // Convert it in place, keeping the caret and actual text nodes intact.
+  function normalizeNumericSize() {
+    const editor = editorRef.current;
+    const px = pendingSize.current;
+    if (!editor || px === null) return;
+    editor.querySelectorAll<HTMLElement>('font[size="7"], span[style]').forEach(element => {
+      if (element.tagName !== "FONT" && !["xxx-large", "-webkit-xxx-large"].includes(element.style.fontSize)) return;
+      element.style.fontSize = `${px}px`;
+      element.removeAttribute("size");
+    });
+  }
 
   function emitValue() {
     const editor = editorRef.current;
     if (!editor) return;
-    onChange(sanitizeRichHtml(editor.innerHTML));
+    normalizeNumericSize();
+    const next = sanitizeRichHtml(editor.innerHTML, true);
+    lastEmitted.current = next;
+    onChange(next);
   }
 
   function runCommand(command: string, argument?: string) {
-    if (disabled) return;
-    restoreSelection();
-    const editor = editorRef.current;
-    if (!editor) return;
+    if (disabled || !restoreSelection()) return;
     document.execCommand("styleWithCSS", false, "false");
     document.execCommand(command, false, argument);
     emitValue();
@@ -330,39 +360,24 @@ function RichTextEditor({
   }
 
   function applyBold() {
-    if (disabled) return;
-    restoreSelection();
-    const editor = editorRef.current;
-    const selection = window.getSelection();
-    if (!editor || !selection || selection.rangeCount === 0) return;
-    const range = selection.getRangeAt(0);
-    if (!editor.contains(range.commonAncestorContainer)) return;
-
-    // Robust bold: do not depend only on deprecated execCommand("bold"),
-    // which behaves inconsistently inside contentEditable on some browsers.
-    if (!selection.isCollapsed) {
-      try {
-        const wrapper = document.createElement("strong");
-        wrapper.setAttribute("data-sepsyg-bold", "1");
-        const fragment = range.extractContents();
-        wrapper.appendChild(fragment);
-        range.insertNode(wrapper);
-
-        const nextRange = document.createRange();
-        nextRange.selectNodeContents(wrapper);
-        selection.removeAllRanges();
-        selection.addRange(nextRange);
-        selectionRef.current = nextRange.cloneRange();
-        emitValue();
-        return;
-      } catch {
-        // Fallback below for complex selections that cannot be wrapped directly.
-      }
-    }
-
+    if (disabled || !restoreSelection()) return;
+    // Native editing supports toggling bold on and off, including at the caret.
+    // Preserve its CSS font-weight in the sanitizer so it survives saving.
+    document.execCommand("styleWithCSS", false, "true");
     document.execCommand("bold", false);
     emitValue();
     rememberSelection();
+  }
+
+  function applyFontSize(px: number) {
+    if (disabled || !Number.isInteger(px) || px < 10 || px > 48 || !restoreSelection()) return;
+    pendingSize.current = px;
+    document.execCommand("styleWithCSS", false, "false");
+    document.execCommand("fontSize", false, "7");
+    normalizeNumericSize();
+    emitValue();
+    rememberSelection();
+    setFontSize(px);
   }
 
   function uppercaseSelection() {
@@ -382,14 +397,19 @@ function RichTextEditor({
     <div className={`sepsyg-rich-editor ${disabled ? "is-disabled" : ""}`}>
       <div className="sepsyg-rich-controls">
       <div className="sepsyg-rich-toolbar" aria-label="Εργαλεία μορφοποίησης">
-        <button type="button" title="Έντονα" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={applyBold}><strong>B</strong></button>
+        <button type="button" title="Έντονα" disabled={disabled} onMouseDown={(event) => event.preventDefault()} aria-pressed={boldActive} className={boldActive ? "!border-[#008D8B] !bg-[#D5F1EC]" : ""} onClick={applyBold}><strong>B</strong></button>
         <button type="button" title="Υπογράμμιση" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => runCommand("underline")}><u>U</u></button>
         <button type="button" title="Μετατροπή του επιλεγμένου κειμένου σε κεφαλαία" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={uppercaseSelection}>ΑΑ</button>
         <span className="sepsyg-rich-toolbar-separator" />
-        <button type="button" title="Μικρότερα γράμματα" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => runCommand("fontSize", "2")}>A−</button>
-        <button type="button" title="Κανονικό μέγεθος" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => runCommand("fontSize", "3")}>A</button>
-        <button type="button" title="Μεγαλύτερα γράμματα" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => runCommand("fontSize", "5")}>A+</button>
-        <button type="button" title="Πολύ μεγάλα γράμματα" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => runCommand("fontSize", "6")}>A++</button>
+        <label className="flex items-center gap-1 text-xs font-semibold text-[#174B49]">
+          Μέγεθος
+          <select aria-label="Μέγεθος γραμμάτων σε px" title="Επίλεξε μέγεθος γραμμάτων" value={fontSize} disabled={disabled}
+            onMouseDown={rememberSelection} onChange={(event) => applyFontSize(Number(event.target.value))}
+            className="h-[30px] rounded-md border border-slate-300 bg-white px-2 text-sm text-[#174B49]">
+            {Array.from({ length: 39 }, (_, i) => i + 10).map(size => <option key={size} value={size}>{size}</option>)}
+          </select>
+          <span className="text-[11px] font-normal text-slate-500">px</span>
+        </label>
         <span className="sepsyg-rich-toolbar-separator" />
         {RICH_TEXT_COLORS.map((color) => (
           <button
@@ -419,8 +439,7 @@ function RichTextEditor({
         suppressContentEditableWarning
         data-placeholder={placeholder ?? "Γράψε εδώ…"}
         onInput={() => {
-          const editor = editorRef.current;
-          if (editor) onChange(editor.innerHTML);
+          emitValue();
           rememberSelection();
         }}
         onMouseUp={rememberSelection}
