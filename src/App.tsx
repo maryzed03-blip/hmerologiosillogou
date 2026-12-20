@@ -1,3 +1,4 @@
+import {EventFeedback, FeedbackCopy, FeedbackAdmin} from "./EventFeedback";
 import {
   addDoc,
   collection,
@@ -3027,6 +3028,7 @@ function DirectPublicEvent({ eventId, onClose }: { eventId: string; onClose: () 
     void loadTherapistDirectory().then(items => { if (!cancelled) setTherapists(items); });
     return () => { cancelled = true; };
   }, []);
+  if (booking && new URLSearchParams(window.location.search).get("feedback")==="1") return <div className="sepsyg-public-page"><main className="mx-auto max-w-3xl p-4"><EventFeedback key={booking.booking_date} event={booking.booking_date} title={booking.topic || "Δράση Συλλόγου"} formOnly/><a className="mt-4 block text-sm underline" href={eventPublicUrl(booking.booking_date)}>Προβολή δράσης</a></main></div>;
   if (booking) return <div className="sepsyg-public-page"><PublicBookingDetails booking={booking} therapistDirectory={therapists} seriesMeetings={meetings.length ? meetings : [booking]} inlineMode onClose={onClose} /></div>;
   return <div className="sepsyg-public-page"><main className="sepsyg-public-wrap sepsyg-public-main">
     <div className="sepsyg-empty-state" role="status">{loading ? "Φόρτωση δράσης…" : error || "Η δράση δεν είναι διαθέσιμη."}</div>
@@ -3703,7 +3705,7 @@ function PublicBookingDetails({
     if (previewMode || typeof window === "undefined") return;
 
     const previousUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    const nextUrl = `/events?event=${encodeURIComponent(booking.booking_date)}`;
+    const nextUrl = `/events?event=${encodeURIComponent(booking.booking_date)}${window.location.hash === "#testimonials" ? "#testimonials" : ""}`;
 
     if (previousUrl !== nextUrl) {
       window.history.replaceState({ event: booking.booking_date }, "", nextUrl);
@@ -3731,6 +3733,10 @@ function PublicBookingDetails({
     if (!inlineMode || previewMode || typeof window === "undefined") return;
 
     const requestParentScroll = () => {
+      if (window.location.hash === "#testimonials" && window.parent === window) {
+        document.getElementById("testimonials")?.scrollIntoView({ block: "start" });
+        return;
+      }
       if (window.parent !== window) {
         window.parent.postMessage({ type: "SEPSYG_SCROLL_TO_EMBED_TOP", source: "calendar" }, "*");
       } else {
@@ -3965,6 +3971,7 @@ function PublicBookingDetails({
                 </div>
               </div>
             )}
+            {!previewMode && booking.is_public && <EventFeedback key={booking.booking_date} event={booking.booking_date} title={booking.topic || "Δράση Συλλόγου"} />}
           </main>
         </div>
       </div>
@@ -5076,6 +5083,7 @@ function AdministrationManager() {
         </div>
       </section>
 
+      <FeedbackAdmin code={getManageCode()} />
       <NewsletterSubscribersManager />
 
       {boardEditing && (
@@ -7030,6 +7038,7 @@ function BookingForm({
         {error && <div role="alert" className="sepsyg-editor-error">{error}</div>}
 
         <div className="sepsyg-editor-footer">
+          {existing?.is_public && <FeedbackCopy event={existing.booking_date}/>}
           {onOverview && <button type="button" disabled={saving} onClick={() => closeBookingEditorSafely(onOverview)} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium hover:bg-slate-50 disabled:opacity-60">Προβολή &amp; διαχείριση</button>}
           <button
             type="button"
@@ -7458,6 +7467,7 @@ function BookingDetails({
           {moving && <p className="mt-2 text-xs text-slate-500">Μεταφορά δράσης…</p>}
         </div>
       )}
+          {canShareUrl && booking.is_public && <div className="p-3"><FeedbackCopy event={booking.booking_date}/></div>}
           <PublicBookingDetails booking={booking} therapistDirectory={[]} onClose={onClose} previewMode inlineMode internalOverview seriesMeetings={seriesMeetings} />
           {showAdminActions && <details className="sepsyg-overview-secondary">
             <summary>Πρόσθετες ενέργειες διαχείρισης</summary>
